@@ -78,37 +78,95 @@
 
         <v-col v-if="weatherData.river_levels && weatherData.river_levels.length > 0" cols="12">
           <!-- River Level Charts (One per gauge) -->
-          <v-card v-for="(gauge, index) in weatherData.river_levels" :key="`river-${gauge.rloi_id}`" class="mb-4 rounded-lg" elevation="1">
-            <v-card-title class="text-body-large font-weight-bold d-flex justify-space-between align-center">
+          <v-card v-for="(gauge, index) in weatherData.river_levels" :key="`river-${gauge.rloi_id}`" class="mb-4 rounded-lg" elevation="1" :data-testid="`river-gauge-${gauge.rloi_id}`">
+            <v-card-title class="text-body-large font-weight-bold d-flex justify-space-between align-center flex-wrap ga-2 text-wrap">
               <div>
                 {{ gauge.name }}
                 <span class="text-body-small text-medium-emphasis ml-2">Last 24h</span>
               </div>
               <v-chip size="small" :color="getStateColor(gauge.state)" label>
-                {{ gauge.state }}
+                {{ stateLabel(gauge.state) }}
               </v-chip>
             </v-card-title>
-                
+
             <v-card-text>
-              <div class="d-flex align-center mb-2">
+              <div class="d-flex align-center mb-3">
                 <div class="text-headline-large font-weight-light mr-4">
                   {{ gauge.latest_value?.toFixed(2) }}m
                 </div>
                 <div class="d-flex flex-column">
-                  <span class="text-body-small text-medium-emphasis">Current Level</span>
-                  <div class="d-flex align-center">
+                  <span class="text-body-small text-medium-emphasis">Current level &middot; {{ formatReadingTime(gauge.latest_time) }}</span>
+                  <div class="d-flex align-center flex-wrap">
                     <v-icon :icon="getTrendIcon(gauge.trend)" size="small" :color="getTrendColor(gauge.trend)" class="mr-1" />
-                    <span class="text-body-medium" :class="`text-${getTrendColor(gauge.trend)}`">{{ gauge.trend }}</span>
+                    <span class="text-body-medium mr-2" :class="`text-${getTrendColor(gauge.trend)}`">{{ gauge.trend }}</span>
+                    <span v-if="describeChange(gauge.trend_change, gauge.trend_minutes)" class="text-body-small text-medium-emphasis">
+                      {{ describeChange(gauge.trend_change, gauge.trend_minutes) }}
+                    </span>
                   </div>
                 </div>
               </div>
 
+              <!-- Reference levels, as on the EA's own gauge page -->
+              <v-row dense class="mb-2">
+                <v-col v-if="hasTypicalRange(gauge)" cols="6" sm="3">
+                  <div class="gauge-stat">
+                    <div class="text-body-small text-medium-emphasis">Typical range</div>
+                    <div class="text-body-medium font-weight-medium">{{ fmtLevel(gauge.metadata.typicalRangeLow) }} – {{ fmtLevel(gauge.metadata.typicalRangeHigh) }}</div>
+                    <div class="text-body-small text-medium-emphasis">{{ rangePosition(gauge) }}</div>
+                  </div>
+                </v-col>
+                <v-col v-if="gauge.metadata?.maxOnRecord" cols="6" sm="3">
+                  <div class="gauge-stat" data-testid="record-high">
+                    <div class="text-body-small text-medium-emphasis">Highest on record</div>
+                    <div class="text-body-medium font-weight-medium">{{ fmtLevel(gauge.metadata.maxOnRecord) }}</div>
+                    <div v-if="gauge.metadata.maxOnRecordDate" class="text-body-small text-medium-emphasis">{{ formatDate(gauge.metadata.maxOnRecordDate) }}</div>
+                    <div class="text-body-small text-medium-emphasis">{{ recordGap(gauge) }}</div>
+                  </div>
+                </v-col>
+                <v-col v-if="gauge.metadata?.minOnRecord" cols="6" sm="3">
+                  <div class="gauge-stat">
+                    <div class="text-body-small text-medium-emphasis">Lowest on record</div>
+                    <div class="text-body-medium font-weight-medium">{{ fmtLevel(gauge.metadata.minOnRecord) }}</div>
+                    <div v-if="gauge.metadata.minOnRecordDate" class="text-body-small text-medium-emphasis">{{ formatDate(gauge.metadata.minOnRecordDate) }}</div>
+                  </div>
+                </v-col>
+                <v-col v-if="gauge.statistics?.level" cols="6" sm="3">
+                  <div class="gauge-stat">
+                    <div class="text-body-small text-medium-emphasis">Usual for {{ monthName(gauge.statistics.level.month) }}</div>
+                    <div class="text-body-medium font-weight-medium">{{ fmtLevel(gauge.statistics.level.month_median) }}</div>
+                    <div class="text-body-small text-medium-emphasis">median</div>
+                  </div>
+                </v-col>
+              </v-row>
+
               <div style="height: 250px;">
                 <Line
                   :id="`river-level-chart-${index}`"
-                  :options="riverLevelChartOptions"
-                  :data="getRiverLevelChartData(gauge, index)"
+                  :options="riverChartOptions[index]"
+                  :data="riverChartData[index]"
+                  :plugins="[rangeLabelPlugin]"
                 />
+              </div>
+
+              <v-divider class="my-4" />
+
+              <GaugeDistribution
+                v-if="gauge.statistics?.level"
+                :context="gauge.statistics.level"
+                :period-start="gauge.statistics.period_start"
+                :period-end="gauge.statistics.period_end"
+                unit="m"
+                kind="level"
+                noun="readings"
+                sample-description="15-minute river levels"
+                title="How today's level compares"
+                :trend="gauge.trend"
+                :typical-range="hasTypicalRange(gauge) ? [gauge.metadata.typicalRangeLow, gauge.metadata.typicalRangeHigh] : null"
+                :color="riverColor(index)"
+                :chart-id="`river-distribution-${index}`"
+              />
+              <div v-else class="text-body-small text-medium-emphasis">
+                No comparison with this gauge's history yet. It's built weekly from the Environment Agency archive, which doesn't hold every gauge.
               </div>
             </v-card-text>
             <v-card-actions>
@@ -121,7 +179,7 @@
 
         <v-col v-if="weatherData.rain_gauges && weatherData.rain_gauges.length > 0" cols="12">
           <!-- Rain Gauge Charts (One per gauge) -->
-          <v-card v-for="(gauge, index) in weatherData.rain_gauges" :key="`rain-${gauge.station_id}`" class="mb-4 rounded-lg" elevation="1">
+          <v-card v-for="(gauge, index) in weatherData.rain_gauges" :key="`rain-${gauge.station_id}`" class="mb-4 rounded-lg" elevation="1" :data-testid="`rain-gauge-${gauge.station_id}`">
             <v-card-title class="text-body-large font-weight-bold d-flex justify-space-between align-center">
               <div>
                 {{ gauge.name }}
@@ -129,12 +187,74 @@
               </div>
             </v-card-title>
             <v-card-text>
+              <v-row v-if="gauge.totals" dense class="mb-2">
+                <v-col cols="12" sm="4">
+                  <div class="gauge-stat">
+                    <div class="text-body-small text-medium-emphasis">Now</div>
+                    <div class="d-flex align-center">
+                      <v-icon :icon="getTrendIcon(describeRainNow(gauge.totals)?.trend)" size="small" :color="getTrendColor(describeRainNow(gauge.totals)?.trend)" class="mr-1" />
+                      <span class="text-body-medium font-weight-medium">{{ describeRainNow(gauge.totals)?.label }}</span>
+                    </div>
+                    <div class="text-body-small text-medium-emphasis">{{ gauge.totals.last_hour_mm }} mm in the last hour</div>
+                  </div>
+                </v-col>
+                <v-col cols="6" sm="4">
+                  <div class="gauge-stat">
+                    <div class="text-body-small text-medium-emphasis">Last 24 hours</div>
+                    <div class="text-body-medium font-weight-medium">{{ gauge.totals.last_24h_mm }} mm</div>
+                    <v-chip v-if="rainBand(gauge, 'daily')" size="x-small" :color="rainBand(gauge, 'daily').color" label class="mt-1">{{ rainBand(gauge, 'daily').label }}</v-chip>
+                  </div>
+                </v-col>
+                <v-col cols="6" sm="4">
+                  <div class="gauge-stat">
+                    <div class="text-body-small text-medium-emphasis">Last 7 days</div>
+                    <div class="text-body-medium font-weight-medium">{{ gauge.totals.last_7d_mm ?? '—' }} mm</div>
+                    <v-chip v-if="rainBand(gauge, 'weekly')" size="x-small" :color="rainBand(gauge, 'weekly').color" label class="mt-1">{{ rainBand(gauge, 'weekly').label }}</v-chip>
+                  </div>
+                </v-col>
+              </v-row>
+
               <div style="height: 250px;">
                 <Bar
                   :id="`rain-gauge-chart-${index}`"
                   :options="rainGaugeChartOptions"
                   :data="getRainGaugeChartData(gauge, index)"
                 />
+              </div>
+
+              <v-divider class="my-4" />
+
+              <GaugeDistribution
+                v-if="rainContext(gauge)"
+                :context="rainContext(gauge)"
+                :period-start="gauge.statistics.period_start"
+                :period-end="gauge.statistics.period_end"
+                unit="mm"
+                kind="rain"
+                :noun="rainSeries(gauge) === 'weekly' ? 'weeks' : 'days'"
+                :sample-description="rainSeries(gauge) === 'weekly' ? 'rolling 7-day totals' : 'daily totals'"
+                :title="rainSeries(gauge) === 'weekly' ? 'How the last 7 days compare' : 'How the last 24 hours compare'"
+                :value-label="rainSeries(gauge) === 'weekly' ? '7 days' : '24 h'"
+                :trend="describeRainNow(gauge.totals)?.trend"
+                color="#1E88E5"
+                :chart-id="`rain-distribution-${index}`"
+              >
+                <template #actions>
+                  <v-btn-toggle
+                    :model-value="rainSeries(gauge)"
+                    density="compact"
+                    variant="outlined"
+                    divided
+                    mandatory
+                    @update:model-value="v => rainSeriesChoice[gauge.station_id] = v"
+                  >
+                    <v-btn value="daily" size="small">24 hours</v-btn>
+                    <v-btn value="weekly" size="small" :disabled="!gauge.statistics?.weekly">7 days</v-btn>
+                  </v-btn-toggle>
+                </template>
+              </GaugeDistribution>
+              <div v-else class="text-body-small text-medium-emphasis">
+                No comparison with this gauge's history yet. It's built weekly from the Environment Agency archive, which doesn't hold every gauge.
               </div>
             </v-card-text>
             <v-card-actions>
@@ -180,12 +300,14 @@
 <script setup>
 import { mdiArrowBottomRight, mdiArrowTopRight, mdiMapMarker, mdiMinus, mdiOpenInNew, mdiWeatherCloudy, mdiWeatherCloudyClock, mdiWeatherFog, mdiWeatherLightning, mdiWeatherNight, mdiWeatherNightPartlyCloudy, mdiWeatherPartlyCloudy, mdiWeatherRainy, mdiWeatherSnowy, mdiWeatherSnowyRainy, mdiWeatherSunny, mdiWeatherTornado, mdiWeatherWindy } from '@mdi/js'
 
-import { ref, onMounted, computed } from 'vue'
+import { ref, reactive, onMounted, computed } from 'vue'
 import { Bar, Line } from 'vue-chartjs'
 import { Chart as ChartJS, Title, Tooltip, Legend, BarElement, CategoryScale, LinearScale, PointElement, LineElement, Filler, TimeScale } from 'chart.js'
 import 'chartjs-adapter-moment'
 import moment from 'moment'
 import { api } from '@/plugins/api'
+import GaugeDistribution from '@/components/GaugeDistribution.vue'
+import { describeChange, describeRainNow, monthName, percentileBand } from '@/utilities/gaugeStats'
 
 ChartJS.register(Title, Tooltip, Legend, BarElement, CategoryScale, LinearScale, PointElement, LineElement, Filler, TimeScale)
 
@@ -367,41 +489,6 @@ const combinedChartData = computed(() => {
 })
 
 
-const riverLevelChartOptions = {
-  responsive: true,
-  maintainAspectRatio: false,
-  plugins: {
-    legend: { display: false }, // Hide legend as title serves this purpose
-    tooltip: {
-      mode: 'index',
-      intersect: false,
-    }
-  },
-  scales: {
-    x: {
-      type: 'time',
-      time: {
-        unit: 'hour',
-        displayFormats: {
-          hour: 'HH:mm'
-        }
-      },
-      title: {
-        display: false,
-      }
-    },
-    y: {
-      beginAtZero: false,
-      title: { display: true, text: 'Level (m)' }
-    }
-  },
-  interaction: {
-    mode: 'nearest',
-    axis: 'x',
-    intersect: false
-  }
-}
-
 const rainGaugeChartOptions = {
   responsive: true,
   maintainAspectRatio: false,
@@ -452,9 +539,94 @@ const getRainGaugeChartData = (gauge, index) => {
   }
 }
 
+const RIVER_COLORS = ['#4CAF50', '#FF9800', '#F44336']
+const riverColor = index => RIVER_COLORS[index % RIVER_COLORS.length]
+
+const fmtLevel = value => (value === null || value === undefined ? '—' : `${Number(value).toFixed(2)} m`)
+const formatDate = value => moment(value).format('D MMM YYYY')
+const formatReadingTime = value => (value ? moment(value).format('HH:mm ddd D MMM') : '')
+const hasTypicalRange = gauge => gauge.metadata?.typicalRangeLow != null && gauge.metadata?.typicalRangeHigh != null
+
+const stateLabel = state => ({ High: 'Above typical range', Low: 'Below typical range', Normal: 'Within typical range' }[state] || state)
+
+// Where a level sits relative to the EA typical range, in words.
+const describeAgainstRange = (gauge, value) => {
+  if (!hasTypicalRange(gauge) || value === null || value === undefined) return ''
+  const { typicalRangeLow: low, typicalRangeHigh: high } = gauge.metadata
+  const cm = v => `${Math.round(Math.abs(v) * 100)} cm`
+  if (value > high) return `${cm(value - high)} above the typical high`
+  if (value < low) return `${cm(low - value)} below the typical low`
+  return 'Within the typical range'
+}
+const rangePosition = gauge => describeAgainstRange(gauge, gauge.latest_value)
+
+// How far today's level is from the highest on record.
+const recordGap = gauge => {
+  const record = gauge.metadata?.maxOnRecord
+  if (record === null || record === undefined || gauge.latest_value === null || gauge.latest_value === undefined) return ''
+  const gap = Math.round((record - gauge.latest_value) * 100)
+  if (gap <= 0) return 'At or above the record now'
+  return `${gap} cm above today's level`
+}
+
+const buildRiverChartOptions = gauge => ({
+  responsive: true,
+  maintainAspectRatio: false,
+  layout: { padding: { right: 4 } },
+  plugins: {
+    legend: { display: false },
+    tooltip: {
+      mode: 'index',
+      intersect: false,
+      // Level first, then the typical high above the typical low.
+      itemSort: (a, b) => a.datasetIndex - b.datasetIndex,
+      callbacks: {
+        title: items => moment(items[0].parsed.x).format('ddd D MMM HH:mm'),
+        label: item => `${item.dataset.label}: ${fmtLevel(item.parsed.y)}`,
+        footer: items => {
+          const level = items.find(i => i.datasetIndex === 0)
+          const lines = []
+          if (level) lines.push(describeAgainstRange(gauge, level.parsed.y))
+          if (gauge.metadata?.maxOnRecord) {
+            const date = gauge.metadata.maxOnRecordDate ? ` (${formatDate(gauge.metadata.maxOnRecordDate)})` : ''
+            lines.push(`Highest on record: ${fmtLevel(gauge.metadata.maxOnRecord)}${date}`)
+          }
+          return lines.filter(Boolean)
+        }
+      }
+    },
+    rangeLabels: hasTypicalRange(gauge)
+      ? { high: gauge.metadata.typicalRangeHigh, low: gauge.metadata.typicalRangeLow }
+      : null
+  },
+  scales: {
+    x: {
+      type: 'time',
+      time: {
+        unit: 'hour',
+        displayFormats: {
+          hour: 'HH:mm'
+        }
+      },
+      title: {
+        display: false,
+      }
+    },
+    y: {
+      beginAtZero: false,
+      title: { display: true, text: 'Level (m)' }
+    }
+  },
+  interaction: {
+    mode: 'index',
+    axis: 'x',
+    intersect: false
+  }
+})
+
 const getRiverLevelChartData = (gauge, index) => {
   const sortedReadings = [...gauge.reading].sort((a, b) => new Date(a.dateTime) - new Date(b.dateTime))
-  const color = ['#4CAF50', '#FF9800', '#F44336'][index % 3]
+  const color = riverColor(index)
   const datasets = []
 
   // Main Gauge Line
@@ -464,53 +636,84 @@ const getRiverLevelChartData = (gauge, index) => {
     backgroundColor: color,
     data: sortedReadings.map(r => ({ x: r.dateTime, y: r.value })),
     pointRadius: 0,
+    pointHoverRadius: 4,
     borderWidth: 2,
     tension: 0.1,
     order: 1 // Draw on top
   })
 
-  // Normal Range (if metadata exists)
-  if (gauge.metadata?.typicalRangeHigh && gauge.metadata?.typicalRangeLow) {
-    if (sortedReadings.length > 0) {
-      const start = sortedReadings[0].dateTime
-      const end = sortedReadings[sortedReadings.length - 1].dateTime
+  // The EA typical range, with a point at every reading so hovering anywhere
+  // on the chart shows the typical high and low alongside the level.
+  if (hasTypicalRange(gauge) && sortedReadings.length > 0) {
+    const { typicalRangeHigh: high, typicalRangeLow: low } = gauge.metadata
 
-      const rangeDataHigh = [
-        { x: start, y: gauge.metadata.typicalRangeHigh },
-        { x: end, y: gauge.metadata.typicalRangeHigh }
-      ]
-      const rangeDataLow = [
-        { x: start, y: gauge.metadata.typicalRangeLow },
-        { x: end, y: gauge.metadata.typicalRangeLow }
-      ]
+    datasets.push({
+      label: 'Typical high',
+      data: sortedReadings.map(r => ({ x: r.dateTime, y: high })),
+      borderColor: hexToRgba(color, 0.8),
+      borderDash: [5, 5],
+      borderWidth: 1,
+      backgroundColor: hexToRgba(color, 0.1),
+      pointRadius: 0,
+      pointHoverRadius: 0,
+      fill: '+1',
+      order: 3
+    })
 
-      // Low Line (Invisible)
-      datasets.push({
-        label: 'Normal Low',
-        data: rangeDataLow,
-        borderColor: 'transparent',
-        pointRadius: 0,
-        borderWidth: 0,
-        fill: false,
-        order: 2
-      })
-
-      // High Line (Fills to Low)
-      datasets.push({
-        label: 'Normal Range',
-        data: rangeDataHigh,
-        borderColor: color,
-        borderDash: [5, 5],
-        borderWidth: 1,
-        backgroundColor: hexToRgba(color, 0.1),
-        pointRadius: 0,
-        fill: '-1',
-        order: 3
-      })
-    }
+    datasets.push({
+      label: 'Typical low',
+      data: sortedReadings.map(r => ({ x: r.dateTime, y: low })),
+      borderColor: hexToRgba(color, 0.8),
+      borderDash: [5, 5],
+      borderWidth: 1,
+      pointRadius: 0,
+      pointHoverRadius: 0,
+      fill: false,
+      order: 2
+    })
   }
 
   return { datasets }
+}
+
+const riverChartData = computed(() => (weatherData.value?.river_levels || []).map((g, i) => getRiverLevelChartData(g, i)))
+const riverChartOptions = computed(() => (weatherData.value?.river_levels || []).map(buildRiverChartOptions))
+
+// Labels the dashed typical-range lines at the right-hand end of the chart.
+const rangeLabelPlugin = {
+  id: 'rangeLabels',
+  afterDatasetsDraw(chart, _args, opts) {
+    if (!opts || opts.high === undefined) return
+    const y = chart.scales.y
+    const area = chart.chartArea
+    if (!y || !area) return
+    const ctx = chart.ctx
+    ctx.save()
+    ctx.font = '500 11px sans-serif'
+    ctx.textAlign = 'right'
+    ctx.fillStyle = 'rgba(55, 71, 79, 0.85)'
+    // Both sit just above their line, so the low label stays clear of the axis.
+    ctx.textBaseline = 'bottom'
+    const draw = (value, text) => {
+      const py = y.getPixelForValue(value)
+      if (py < area.top + 12 || py > area.bottom) return
+      ctx.fillText(text, area.right - 4, py - 3)
+    }
+    draw(opts.high, `Typical high ${fmtLevel(opts.high)}`)
+    draw(opts.low, `Typical low ${fmtLevel(opts.low)}`)
+    ctx.restore()
+  }
+}
+
+// Which rain distribution each gauge shows: the last 24 hours or 7 days.
+const rainSeriesChoice = reactive({})
+const rainSeries = gauge => rainSeriesChoice[gauge.station_id] || 'daily'
+const rainContext = gauge => gauge.statistics?.[rainSeries(gauge)] || gauge.statistics?.daily || null
+const rainBand = (gauge, series) => {
+  const context = gauge.statistics?.[series]
+  if (!context || context.value === null || context.value === undefined) return null
+  if (context.value === 0) return { label: 'Dry', color: 'grey' }
+  return percentileBand(context.percentile, 'rain')
 }
 
 const hexToRgba = (hex, alpha) => {
@@ -604,3 +807,12 @@ const getTrendColor = (trend) => {
 }
 </script>
 
+
+<style scoped>
+.gauge-stat {
+  height: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(var(--v-theme-on-surface), 0.04);
+}
+</style>

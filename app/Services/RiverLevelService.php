@@ -20,6 +20,15 @@ class RiverLevelService
     private const RETRY_TIMES = 1;
     private const RETRY_DELAY_MS = 500;
 
+    /** Look this far back to judge which way the river is going. */
+    private const TREND_WINDOW_MINUTES = 60;
+
+    /**
+     * A change smaller than this over the trend window counts as steady, so
+     * millimetre jitter between 15-minute readings doesn't flip the arrow.
+     */
+    private const TREND_THRESHOLD_M = 0.005;
+
     /**
      * Get enhanced reading for a catchment gauge.
      * Includes trend, state, and normal range.
@@ -42,17 +51,7 @@ class RiverLevelService
         }
 
         $latest = $readings[0];
-        $previous = $readings[1] ?? null;
-
-        // Calculate Trend
-        $trend = 'Steady';
-        if ($previous) {
-            if ($latest['value'] > $previous['value']) {
-                $trend = 'Rising';
-            } elseif ($latest['value'] < $previous['value']) {
-                $trend = 'Falling';
-            }
-        }
+        ['trend' => $trend, 'change' => $change, 'minutes' => $minutes] = self::trend($readings);
 
         // Determine State
         $state = 'Normal';
@@ -72,9 +71,47 @@ class RiverLevelService
             'latest_value' => $latest['value'],
             'latest_time' => $latest['dateTime'],
             'trend' => $trend,
+            'trend_change' => $change,
+            'trend_minutes' => $minutes,
             'state' => $state,
             'metadata' => $metadata,
         ];
+    }
+
+    /**
+     * Which way the level is going: the change from the reading about an hour
+     * before the latest (or the oldest reading, if there's less history).
+     *
+     * @param array $readings newest first
+     * @return array{trend: string, change: ?float, minutes: ?int}
+     */
+    public static function trend(array $readings): array
+    {
+        $latest = $readings[0] ?? null;
+        if (!$latest || count($readings) < 2) {
+            return ['trend' => 'Steady', 'change' => null, 'minutes' => null];
+        }
+
+        $latestAt = strtotime($latest['dateTime']);
+        $reference = $readings[count($readings) - 1];
+        foreach (array_slice($readings, 1) as $reading) {
+            if (strtotime($reading['dateTime']) <= $latestAt - self::TREND_WINDOW_MINUTES * 60) {
+                $reference = $reading;
+                break;
+            }
+        }
+
+        $change = round((float) $latest['value'] - (float) $reference['value'], 3);
+        $minutes = (int) round(($latestAt - strtotime($reference['dateTime'])) / 60);
+
+        $trend = 'Steady';
+        if ($change >= self::TREND_THRESHOLD_M) {
+            $trend = 'Rising';
+        } elseif ($change <= -self::TREND_THRESHOLD_M) {
+            $trend = 'Falling';
+        }
+
+        return ['trend' => $trend, 'change' => $change, 'minutes' => $minutes];
     }
 
     /**
@@ -176,7 +213,11 @@ class RiverLevelService
                 'typicalRangeLow' => $items['typicalRangeLow'] ?? null,
                 'typicalRangeHigh' => $items['typicalRangeHigh'] ?? null,
                 'minOnRecord' => $items['minOnRecord']['value'] ?? null,
+                'minOnRecordDate' => $items['minOnRecord']['dateTime'] ?? null,
                 'maxOnRecord' => $items['maxOnRecord']['value'] ?? null,
+                'maxOnRecordDate' => $items['maxOnRecord']['dateTime'] ?? null,
+                'highestRecent' => $items['highestRecent']['value'] ?? null,
+                'highestRecentDate' => $items['highestRecent']['dateTime'] ?? null,
             ];
         }
 
@@ -190,7 +231,7 @@ class RiverLevelService
     /**
      * Resolve RLOI ID to Station Reference.
      */
-    private function resolveStationReference(string $rloiId): ?string
+    public function resolveStationReference(string $rloiId): ?string
     {
         $cacheKey = "river_level_station_ref_{$rloiId}";
 
