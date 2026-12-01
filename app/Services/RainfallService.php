@@ -20,6 +20,9 @@ class RainfallService
     private const RETRY_TIMES = 1;
     private const RETRY_DELAY_MS = 500;
 
+    /** Seven days of 15-minute readings (672), with a little slack. */
+    private const READINGS_LIMIT = 700;
+
     /**
      * Fetch readings and station metadata concurrently, hitting only the
      * endpoints whose cached value is missing.
@@ -28,7 +31,9 @@ class RainfallService
      */
     public function getStationData(string $stationId): array
     {
-        $readingsKey = "rainfall_readings_{$stationId}";
+        // Seven days of readings, so rainfall over the past week can be
+        // compared with the gauge's history as well as the last 24 hours.
+        $readingsKey = "rainfall_readings_7d_{$stationId}";
         $metadataKey = "rainfall_metadata_{$stationId}";
 
         $readings = Cache::get($readingsKey);
@@ -47,7 +52,7 @@ class RainfallService
                 if ($needReadings) {
                     $requests[] = $pool->as('readings')->timeout(self::TIMEOUT)
                         ->retry(self::RETRY_TIMES, self::RETRY_DELAY_MS)
-                        ->get(self::BASE_URL."/stations/{$stationId}/readings?_limit=100&_sorted");
+                        ->get(self::BASE_URL."/stations/{$stationId}/readings?_limit=".self::READINGS_LIMIT.'&_sorted');
                 }
                 if ($needMetadata) {
                     $requests[] = $pool->as('metadata')->timeout(self::TIMEOUT)
@@ -92,6 +97,87 @@ class RainfallService
     public function getReadings(string $stationId): ?array
     {
         return $this->getStationData($stationId)['readings'];
+    }
+
+    /**
+     * Totals over the last hour, day and week, and how long since it last
+     * rained, measured back from the latest reading (not the clock, so an
+     * offline gauge reports what it last saw rather than zeros).
+     *
+     * @param array $readings 15-minute totals, newest first
+     * @return array{latest_time: ?string, last_hour_mm: float, previous_hour_mm: float, last_24h_mm: float, last_7d_mm: ?float, hours_since_rain: ?float}
+     */
+    public static function summarise(array $readings): array
+    {
+        if (empty($readings)) {
+            return [
+                'latest_time' => null,
+                'last_hour_mm' => 0.0,
+                'previous_hour_mm' => 0.0,
+                'last_24h_mm' => 0.0,
+                'last_7d_mm' => null,
+                'hours_since_rain' => null,
+            ];
+        }
+
+        $anchor = strtotime($readings[0]['dateTime']);
+        $totals = ['hour' => 0.0, 'previous_hour' => 0.0, 'day' => 0.0, 'week' => 0.0];
+        $hoursSinceRain = null;
+        $oldest = $anchor;
+
+        foreach ($readings as $reading) {
+            $t = strtotime($reading['dateTime']);
+            $value = (float) $reading['value'];
+            $age = $anchor - $t;
+            $oldest = min($oldest, $t);
+
+            if ($age < 3600) {
+                $totals['hour'] += $value;
+            } elseif ($age < 7200) {
+                $totals['previous_hour'] += $value;
+            }
+            if ($age < 86400) {
+                $totals['day'] += $value;
+            }
+            if ($age < 7 * 86400) {
+                $totals['week'] += $value;
+            }
+            if ($hoursSinceRain === null && $value > 0) {
+                $hoursSinceRain = round($age / 3600, 1);
+            }
+        }
+
+        // Each reading is the total for the 15 minutes before it, so the week
+        // is covered once the oldest reading is 6 days 23¾ hours back.
+        $hasWeek = $anchor - $oldest >= 7 * 86400 - 900;
+
+        return [
+            'latest_time' => $readings[0]['dateTime'],
+            'last_hour_mm' => round($totals['hour'], 1),
+            'previous_hour_mm' => round($totals['previous_hour'], 1),
+            'last_24h_mm' => round($totals['day'], 1),
+            'last_7d_mm' => $hasWeek ? round($totals['week'], 1) : null,
+            'hours_since_rain' => $hoursSinceRain,
+        ];
+    }
+
+    /**
+     * The readings from the 24 hours up to the latest one.
+     *
+     * @param array $readings newest first
+     */
+    public static function lastDay(array $readings): array
+    {
+        if (empty($readings)) {
+            return [];
+        }
+
+        $anchor = strtotime($readings[0]['dateTime']);
+
+        return array_values(array_filter(
+            $readings,
+            fn ($r) => $anchor - strtotime($r['dateTime']) < 86400
+        ));
     }
 
     /**

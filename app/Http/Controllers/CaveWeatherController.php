@@ -5,19 +5,23 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use App\Models\Cave;
+use App\Models\GaugeStatistic;
 use App\Policies\CavePolicy;
+use App\Services\GaugeStatisticsService;
 use App\Services\RainfallService;
 use App\Services\RiverLevelService;
 use App\Services\WeatherService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 
 class CaveWeatherController extends Controller
 {
     public function __construct(
         private readonly WeatherService $weatherService,
         private readonly RiverLevelService $riverLevelService,
-        private readonly RainfallService $rainfallService
+        private readonly RainfallService $rainfallService,
+        private readonly GaugeStatisticsService $gaugeStatistics
     ) {
     }
 
@@ -66,8 +70,15 @@ class CaveWeatherController extends Controller
                                 'latest_value' => $enhancedData['latest_value'],
                                 'latest_time' => $enhancedData['latest_time'],
                                 'trend' => $enhancedData['trend'],
+                                'trend_change' => $enhancedData['trend_change'] ?? null,
+                                'trend_minutes' => $enhancedData['trend_minutes'] ?? null,
                                 'state' => $enhancedData['state'],
                                 'metadata' => $enhancedData['metadata'],
+                                'statistics' => $this->riverStatistics(
+                                    (string) $gauge['rloi_id'],
+                                    (float) $enhancedData['latest_value'],
+                                    $enhancedData['latest_time']
+                                ),
                             ];
                         }
                     }
@@ -77,12 +88,16 @@ class CaveWeatherController extends Controller
                     ['readings' => $readings, 'metadata' => $metadata] = $this->rainfallService->getStationData($gauge['station_id']);
 
                     if ($readings) {
+                        $totals = RainfallService::summarise($readings);
                         $rainGauges[] = [
                             'name' => $gauge['name'],
                             'station_id' => $gauge['station_id'],
                             'type' => 'rain',
-                            'readings' => $readings,
+                            // The chart shows the last day; the week only feeds the totals.
+                            'readings' => RainfallService::lastDay($readings),
                             'metadata' => $metadata,
+                            'totals' => $totals,
+                            'statistics' => $this->rainStatistics((string) $gauge['station_id'], $totals),
                         ];
                     }
                 }
@@ -103,6 +118,55 @@ class CaveWeatherController extends Controller
                 'rain_gauges' => $rainGauges,
             ],
         ]);
+    }
+
+    /**
+     * Where the current level sits in the gauge's long-run distribution, or
+     * null until `gauges:compute-statistics` has run for it.
+     */
+    private function riverStatistics(string $rloiId, float $latestValue, ?string $latestTime): ?array
+    {
+        $statistic = $this->gaugeStatistics->find(GaugeStatistic::TYPE_RIVER, $rloiId);
+        if (!$statistic) {
+            return null;
+        }
+
+        $at = $latestTime ? Carbon::parse($latestTime) : now();
+
+        return [
+            ...$this->period($statistic),
+            'level' => GaugeStatisticsService::contextFor($statistic, 'level', $latestValue, $at),
+        ];
+    }
+
+    /**
+     * How the last 24 hours and 7 days of rain compare with the gauge's daily
+     * and rolling-weekly totals.
+     */
+    private function rainStatistics(string $stationId, array $totals): ?array
+    {
+        $statistic = $this->gaugeStatistics->find(GaugeStatistic::TYPE_RAIN, $stationId);
+        if (!$statistic) {
+            return null;
+        }
+
+        $at = $totals['latest_time'] ? Carbon::parse($totals['latest_time']) : now();
+
+        return [
+            ...$this->period($statistic),
+            'daily' => GaugeStatisticsService::contextFor($statistic, 'daily', $totals['last_24h_mm'], $at),
+            'weekly' => GaugeStatisticsService::contextFor($statistic, 'weekly', $totals['last_7d_mm'], $at),
+        ];
+    }
+
+    private function period(GaugeStatistic $statistic): array
+    {
+        return [
+            'period_start' => $statistic->period_start->toDateString(),
+            'period_end' => $statistic->period_end->toDateString(),
+            'computed_at' => $statistic->computed_at->toIso8601String(),
+            'unit' => $statistic->statistics['unit'] ?? null,
+        ];
     }
 
     /**

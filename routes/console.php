@@ -47,3 +47,8 @@ Schedule::command('queue:prune-failed', ['--hours' => 720])->daily()->onOneServe
 // once AUDIT_RETENTION_DAYS is set (config('audit.retention_days')), since that
 // permanently removes history.
 Schedule::command('audits:prune')->daily()->onOneServer();
+
+// Long-run river level and rainfall distributions for the weather page. Runs
+// weekly but only recomputes gauges whose statistics are missing or over a year
+// old, so each gauge pulls its five years of EA history about once a year.
+Schedule::command('gauges:compute-statistics')->weeklyOn(0, '03:17')->withoutOverlapping(120)->onOneServer();
