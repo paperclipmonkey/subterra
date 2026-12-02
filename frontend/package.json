@@ -15,11 +15,11 @@
   },
   "dependencies": {
     "@mdi/js": "^7.4.47",
-    "@milkdown/crepe": "^7.22.3",
-    "@milkdown/ctx": "^7.22.3",
-    "@milkdown/kit": "^7.22.3",
-    "@milkdown/plugin-listener": "^7.22.3",
-    "@milkdown/vue": "^7.22.3",
+    "@milkdown/crepe": "^7.23.0",
+    "@milkdown/ctx": "^7.23.0",
+    "@milkdown/kit": "^7.23.0",
+    "@milkdown/plugin-listener": "^7.23.0",
+    "@milkdown/vue": "^7.23.0",
     "axios": "^1.20.0",
     "chart.js": "^4.6.1",
     "chartjs-adapter-moment": "^1.0.1",
@@ -53,7 +53,7 @@
     "unplugin-fonts": "^2.1.0",
     "unplugin-vue-components": "^32.1.0",
     "unplugin-vue-router": "^0.19.2",
-    "vite": "^8.3.5",
+    "vite": "^8.3.8",
     "vite-plugin-pwa": "^2.0.0",
     "vite-plugin-vue-layouts": "^0.11.0",
     "vite-plugin-vuetify": "^2.1.3",
@@ -81,6 +81,6 @@
     "source-map-js": "^1.2.2",
     "undici": "^7.24.0",
     "uuid": "^11.1.1",
-    "vite": "^8.3.5"
+    "vite": "^8.3.8"
   }
 }
