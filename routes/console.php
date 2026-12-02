@@ -55,3 +55,7 @@ Schedule::command('gauges:compute-statistics')->weeklyOn(0, '03:17')->withoutOve
 
 // Keep live gauge readings cached so the weather page never waits on the EA API.
 Schedule::command('gauges:warm')->everyFifteenMinutes()->withoutOverlapping(15)->onOneServer();
+
+// Fill in gauge readings for the past week's trips whose readings the EA hadn't
+// published when they were logged.
+Schedule::command('trips:record-gauge-readings', ['--days' => 7])->dailyAt('04:43')->withoutOverlapping(60)->onOneServer();

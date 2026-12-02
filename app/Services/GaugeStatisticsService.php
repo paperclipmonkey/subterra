@@ -428,7 +428,7 @@ class GaugeStatisticsService
      * than RLOI ID, which the API matches loosely (RLOI 3059 also returns a
      * gauge 50 miles away).
      */
-    private function findMeasure(string $stationReference, string $suffix): ?string
+    public function findMeasure(string $stationReference, string $suffix): ?string
     {
         $response = Http::timeout(self::TIMEOUT)
             ->retry(self::RETRY_TIMES, self::RETRY_DELAY_MS, throw: false)
@@ -458,7 +458,7 @@ class GaugeStatisticsService
      *
      * @return iterable<array{0: string, 1: float}> [dateTime, value]
      */
-    private function fetchReadings(string $measure, CarbonImmutable $start, CarbonImmutable $end, bool $keepSuspect): iterable
+    public function fetchReadings(string $measure, CarbonImmutable $start, CarbonImmutable $end, bool $keepSuspect): iterable
     {
         $response = Http::timeout(self::TIMEOUT)
             ->retry(self::RETRY_TIMES, self::RETRY_DELAY_MS, throw: false)

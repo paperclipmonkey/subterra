@@ -174,6 +174,8 @@
             </v-list>
           </v-card>
 
+          <TripConditions :trip="trip" />
+
           <!-- Participants -->
           <v-card class="rounded-lg" elevation="2">
             <v-card-title class="d-flex align-center justify-space-between py-4">
@@ -246,6 +248,7 @@ import ReportModal from '@/components/ReportModal.vue'
 import moment from 'moment'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 import ViewerRoute from '@/components/cave3d/ViewerRoute.vue'
+import TripConditions from '@/components/TripConditions.vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAppStore } from '@/stores/app'
 import { ref, computed, onMounted, watch } from 'vue'

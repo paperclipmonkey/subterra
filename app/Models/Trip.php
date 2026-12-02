@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Jobs\RecordTripGaugeReadings;
 use App\Models\Concerns\Auditable;
 use App\Models\Concerns\HasShortId;
 use Illuminate\Database\Eloquent\Casts\Attribute;
@@ -70,6 +71,13 @@ class Trip extends Model implements \OwenIt\Auditing\Contracts\Auditable
         static::deleting(function (Trip $trip) {
             $trip->media()->get()->each->delete();
         });
+
+        static::saved(function (Trip $trip) {
+            if (($trip->wasRecentlyCreated || $trip->wasChanged(['start_time', 'end_time', 'cave_system_id']))
+                && CaveSystem::whereKey($trip->cave_system_id)->whereNotNull('catchment_id')->exists()) {
+                RecordTripGaugeReadings::dispatch($trip)->afterCommit();
+            }
+        });
     }
 
     /** @return BelongsTo<CaveSystem, $this> */
@@ -129,6 +137,12 @@ class Trip extends Model implements \OwenIt\Auditing\Contracts\Auditable
     public function media(): HasMany
     {
         return $this->hasMany(TripMedia::class);
+    }
+
+    /** @return HasMany<TripGaugeReading, $this> */
+    public function gaugeReadings(): HasMany
+    {
+        return $this->hasMany(TripGaugeReading::class);
     }
 
     /**
