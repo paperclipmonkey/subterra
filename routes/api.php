@@ -168,7 +168,9 @@ Route::middleware(['auth:sanctum', ApiIsAuthenticated::class])->group(function (
 
     // Clubs
     Route::get('/clubs', [ClubController::class, 'index'])->name('clubs.index');
-    Route::get('/clubs/{club}', [ClubController::class, 'show'])->name('clubs.show');
+    Route::get('/clubs/{club}', [ClubController::class, 'show'])
+        ->middleware(\App\Http\Middleware\TrackApiInteraction::class.':'.\App\Models\Club::class)
+        ->name('clubs.show');
 
     Route::get('/users/{user}/recent-trips', [UserController::class, 'recentTrips'])->name('users.recent-trips');
     Route::get('/users/{user}/activity-heatmap', [UserController::class, 'activityHeatmap'])->name('users.activity-heatmap');
@@ -279,7 +281,8 @@ Route::prefix('admin')->middleware('auth:sanctum')->group(function () {
         Route::put('/clubs/{club}/toggle-active', [ClubController::class, 'toggleActive'])->name('admin.clubs.toggle-active');
         Route::post('/communications/send', [App\Http\Controllers\Admin\CommunicationController::class, 'send'])->name('admin.communications.send');
         Route::get('/dashboard/popular-records', [App\Http\Controllers\Admin\DashboardController::class, 'popularRecords'])->name('admin.dashboard.popular-records');
-        Route::get('/dashboard/metrics-overview', [App\Http\Controllers\Admin\DashboardController::class, 'metricsOverview'])->name('admin.dashboard.metrics-overview');
+        Route::get('/dashboard/usage', [App\Http\Controllers\Admin\DashboardController::class, 'usage'])->name('admin.dashboard.usage');
+        Route::get('/dashboard/clubs', [App\Http\Controllers\Admin\DashboardController::class, 'clubs'])->name('admin.dashboard.clubs');
     });
 
     // Content & Data shared (Platform Admin OR Data Admin)

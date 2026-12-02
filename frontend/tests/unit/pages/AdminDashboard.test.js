@@ -1,123 +1,107 @@
-
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
 import Dashboard from '@/pages/admin/dashboard.vue'
-import { Line } from 'vue-chartjs'
 
-// Mock api plugin
 const mockGet = vi.fn()
 vi.mock('@/plugins/api', () => ({
-    api: {
-        get: (...args) => mockGet(...args)
-    }
+  api: { get: (...args) => mockGet(...args) },
 }))
 
-// Mock Chart.js register globally to avoid errors during test setup
 vi.mock('chart.js', () => ({
-    Chart: { register: vi.fn() },
-    CategoryScale: {},
-    LinearScale: {},
-    PointElement: {},
-    LineElement: {},
-    Title: {},
-    Tooltip: {},
-    Legend: {},
-    register: vi.fn()
+  Chart: { register: vi.fn() },
+  CategoryScale: {}, LinearScale: {}, PointElement: {}, LineElement: {}, BarElement: {}, Filler: {}, Tooltip: {}, Legend: {},
 }))
 
-// Mock vue-chartjs Line component
 vi.mock('vue-chartjs', () => ({
-    Line: {
-        name: 'Line',
-        template: '<div class="mock-line-chart"></div>',
-        props: ['data', 'options']
-    }
+  Line: { name: 'Line', template: '<div class="mock-line-chart"></div>', props: ['data', 'options'] },
+  Bar: { name: 'Bar', template: '<div class="mock-bar-chart"></div>', props: ['data', 'options'] },
 }))
 
-describe('Dashboard.vue', () => {
-    beforeEach(() => {
-        vi.clearAllMocks()
-    })
+const usage = {
+  tracking_since: '2026-11-20',
+  active_users: {
+    day: { current: 4, previous: 6 },
+    week: { current: 17, previous: 15 },
+    month: { current: 42, previous: 0 },
+  },
+  labels: ['2026-12-01', '2026-12-02'],
+  series: { active_users: [6, 4], signups: [1, 0], trips: [2, 3] },
+  monthly_active_users: [{ month: '2026-12', total: 42 }],
+  activity: [
+    { key: 'trips', label: 'Trips logged', current: 9, previous: 5 },
+    { key: 'signups', label: 'New sign-ups', current: 2, previous: 2 },
+  ],
+  totals: { users: 120, trips: 900, caves: 300, cave_systems: 250, clubs: 8 },
+}
 
-    it('fetches data and renders chart when data is present', async () => {
-        const mockData = [
-            { type: 'Cave', name: 'Cave 1', total_interactions: 10, sparkline: [1, 2, 3], identifier: 'c1' },
-            { type: 'Trip', name: 'Trip 1', total_interactions: 5, sparkline: [0, 1, 0], identifier: 't1' }
-        ]
-        const mockLabels = ['2023-01-01', '2023-01-02', '2023-01-03']
+const popular = {
+  labels: [],
+  data: [{ type: 'Cave', id: 1, identifier: 'swildons', name: "Swildon's Hole", total_interactions: 12, sparkline: [0, 1, 2] }],
+}
 
-        mockGet.mockResolvedValue({
-            data: {
-                labels: mockLabels,
-                data: mockData
-            }
-        })
+const clubs = {
+  data: [
+    { id: 1, name: 'Red Rose CPC', slug: 'rrcpc', members: 40, new_members: 3, trips_logged: 12, views: 30, active_members: 18, active_members_last_month: 15 },
+    { id: 2, name: 'Tiny Club', slug: 'tiny', members: 2, new_members: 0, trips_logged: 0, views: 1, active_members: null, active_members_last_month: 0 },
+  ],
+}
 
-        const wrapper = mount(Dashboard, {
-            global: {
-                stubs: {
-                    'v-container': { template: '<div><slot /></div>' },
-                    'v-row': { template: '<div><slot /></div>' },
-                    'v-col': { template: '<div><slot /></div>' },
-                    'v-card': { template: '<div><slot /></div>' },
-                    'v-card-title': { template: '<div><slot /></div>' },
-                    'v-card-text': { template: '<div><slot /></div>' },
-                    'v-alert': { template: '<div><slot /></div>' },
-                    'v-icon': true
-                }
-            }
-        })
+const dataTableStub = {
+  props: ['items'],
+  template: `<table><tr v-for="item in items" :key="item.id">
+    <td><slot name="item.name" :item="item" /></td>
+    <td class="active"><slot name="item.active_members" :item="item" /></td>
+  </tr></table>`,
+}
 
-        // Wait for onMounted fetch
-        await new Promise(resolve => setTimeout(resolve, 0))
-        await wrapper.vm.$nextTick()
-        await wrapper.vm.$nextTick()
+const passthrough = { template: '<div><slot name="prepend" /><slot /><slot name="append" /></div>' }
+const mountDashboard = () => mount(Dashboard, {
+  global: {
+    stubs: Object.fromEntries([
+      'v-container', 'v-row', 'v-col', 'v-card', 'v-card-title', 'v-card-text', 'v-alert', 'v-chip',
+      'v-btn-toggle', 'v-btn', 'v-list', 'v-list-item', 'v-list-item-title', 'v-list-item-subtitle',
+    ].map((tag) => [tag, passthrough]).concat([['v-icon', true], ['v-data-table', dataTableStub], ['router-link', passthrough]])),
+  },
+})
 
-        expect(mockGet).toHaveBeenCalled()
+describe('admin/dashboard.vue', () => {
+  beforeEach(() => {
+    mockGet.mockReset()
+    mockGet.mockImplementation((url) =>
+      Promise.resolve({ data: url.endsWith('/usage') ? usage : url.endsWith('/clubs') ? clubs : popular })
+    )
+  })
 
-        // Find the mocked Line components (should have 2 now)
-        const lineCharts = wrapper.findAll('.mock-line-chart')
-        expect(lineCharts.length).toBeGreaterThanOrEqual(1)
+  it('shows active users, activity and most viewed records', async () => {
+    const wrapper = mountDashboard()
+    await flushPromises()
 
-        // Verify the data passed to the first chart
-        const chartWrappers = wrapper.findAllComponents({ name: 'Line' })
-        expect(chartWrappers.length).toBe(2)
+    expect(mockGet).toHaveBeenCalledWith('/api/admin/dashboard/usage', { params: { days: 30 } })
+    expect(wrapper.findAll('[data-test="active-users"]').map((n) => n.text())).toEqual(['4', '17', '42'])
+    expect(wrapper.find('[data-test="activity-trips"]').text()).toContain('+4 vs 5')
+    expect(wrapper.find('[data-test="activity-signups"]').text()).toContain('Same as before')
+    expect(wrapper.text()).toContain("Swildon's Hole")
 
-        const popularProps = chartWrappers[1].props() // Popular records is the second card now (bottom)
-        expect(popularProps.data.labels).toEqual(mockLabels)
-        expect(popularProps.data.datasets).toHaveLength(2)
-        expect(popularProps.data.datasets[0].label).toContain('Cave 1')
-        expect(popularProps.data.datasets[0].data).toEqual([1, 2, 3])
-    })
+    const daily = wrapper.findAllComponents({ name: 'Line' })[0]
+    expect(daily.props('data').datasets[0].data).toEqual([6, 4])
+  })
 
-    it('shows "No interactions" message when empty', async () => {
-        mockGet.mockResolvedValue({
-            data: {
-                labels: [],
-                data: []
-            }
-        })
+  it('lists clubs and shows withheld active-member counts as <3', async () => {
+    const wrapper = mountDashboard()
+    await flushPromises()
 
-        const wrapper = mount(Dashboard, {
-            global: {
-                stubs: {
-                    'v-container': { template: '<div><slot /></div>' },
-                    'v-row': { template: '<div><slot /></div>' },
-                    'v-col': { template: '<div><slot /></div>' },
-                    'v-card': { template: '<div><slot /></div>' },
-                    'v-card-title': { template: '<div><slot /></div>' },
-                    'v-card-text': { template: '<div><slot /></div>' },
-                    'v-alert': { template: '<div class="alert"><slot /></div>' },
-                    'v-icon': true
-                }
-            }
-        })
+    expect(mockGet).toHaveBeenCalledWith('/api/admin/dashboard/clubs', { params: { days: 30 } })
+    expect(wrapper.findAll('[data-test="clubs-table"] .active').map((n) => n.text())).toEqual(['18', '<3'])
+  })
 
-        await new Promise(resolve => setTimeout(resolve, 0))
-        await wrapper.vm.$nextTick()
-        await wrapper.vm.$nextTick()
+  it('refetches usage and clubs when the range changes', async () => {
+    const wrapper = mountDashboard()
+    await flushPromises()
 
-        expect(wrapper.text()).toContain('No API interactions recorded yet')
-        expect(wrapper.text()).toContain('No growth data recorded yet')
-    })
+    wrapper.vm.days = 90
+    await flushPromises()
+
+    expect(mockGet).toHaveBeenCalledWith('/api/admin/dashboard/usage', { params: { days: 90 } })
+    expect(mockGet).toHaveBeenCalledWith('/api/admin/dashboard/clubs', { params: { days: 90 } })
+  })
 })

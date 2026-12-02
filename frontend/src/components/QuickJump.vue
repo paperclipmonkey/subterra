@@ -155,7 +155,7 @@ const adminPages = computed(() => {
     ['Catchments', '/admin/catchments', mdiWaves],
     ['OpenStreetMap import', '/admin/osm-import', mdiMapSearch, 'osm', 'data_admin'],
     ['Registry sync', '/admin/cave-sync', mdiDatabaseSync, '', 'data_admin'],
-    ['Traffic dashboard', '/admin/dashboard', mdiChartLine, 'analytics stats'],
+    ['Usage dashboard', '/admin/dashboard', mdiChartLine, 'analytics stats metrics traffic active users'],
     ['Permits admin', '/admin/permits', mdiFileDocumentEdit],
     ['Bookings admin', '/admin/bookings', mdiCalendarCheck],
   ]

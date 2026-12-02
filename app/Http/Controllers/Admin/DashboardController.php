@@ -6,10 +6,20 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\ApiInteraction;
+use App\Models\Booking;
 use App\Models\Callout;
+use App\Models\Cave;
+use App\Models\CaveSystem;
+use App\Models\Club;
+use App\Models\Collection;
+use App\Models\SuggestedEdit;
 use App\Models\Trip;
 use App\Models\User;
+use App\Services\ActiveUserCounter;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -20,11 +30,14 @@ class DashboardController extends Controller
      */
     public function popularRecords(): JsonResponse
     {
-        $interactions = ApiInteraction::select(
-            'trackable_type',
-            'trackable_id',
-            DB::raw('COUNT(*) as total_interactions')
-        )
+        $thirtyDaysAgo = now()->subDays(30);
+
+        $interactions = ApiInteraction::where('created_at', '>=', $thirtyDaysAgo)
+            ->select(
+                'trackable_type',
+                'trackable_id',
+                DB::raw('COUNT(*) as total_interactions')
+            )
         ->groupBy('trackable_type', 'trackable_id')
         ->orderBy('total_interactions', 'desc')
         ->limit(10)
@@ -43,7 +56,6 @@ class DashboardController extends Controller
         }
 
         // Fetch all sparkline data in a single query
-        $thirtyDaysAgo = now()->subDays(30);
         $typeIdPairs = $interactions->map(function ($interaction) {
             return [
                 'type' => $interaction->trackable_type,
@@ -147,37 +159,6 @@ class DashboardController extends Controller
     }
 
     /**
-     * Get sparkline data for the last 30 days (single record - deprecated, kept for backward compatibility).
-     */
-    private function getSparklineData(string $type, int $id): array
-    {
-        $thirtyDaysAgo = now()->subDays(30);
-
-        // Get daily counts for the last 30 days
-        $dailyCounts = ApiInteraction::where('trackable_type', $type)
-            ->where('trackable_id', $id)
-            ->where('created_at', '>=', $thirtyDaysAgo)
-            ->select(
-                DB::raw('DATE(created_at) as date'),
-                DB::raw('COUNT(*) as count')
-            )
-            ->groupBy('date')
-            ->orderBy('date')
-            ->get()
-            ->pluck('count', 'date')
-            ->toArray();
-
-        // Fill in missing days with 0
-        $sparkline = [];
-        for ($i = 29; $i >= 0; --$i) {
-            $date = now()->subDays($i)->format('Y-m-d');
-            $sparkline[] = $dailyCounts[$date] ?? 0;
-        }
-
-        return $sparkline;
-    }
-
-    /**
      * Get a display name for the model.
      */
     private function getModelName($model): string
@@ -186,48 +167,213 @@ class DashboardController extends Controller
     }
 
     /**
-     * Get growth metrics (Callouts, Trips, Users) for the last 30 days.
+     * Platform usage for the admin metrics page. Every figure is an aggregate;
+     * nothing here identifies an individual user.
      */
-    public function metricsOverview(): JsonResponse
+    public function usage(Request $request): JsonResponse
     {
-        $thirtyDaysAgo = now()->subDays(30);
+        $days = (int) ($request->validate(['days' => 'sometimes|integer|in:30,90,365'])['days'] ?? 30);
+
+        $today = CarbonImmutable::now()->startOfDay();
+        $from = $today->subDays($days - 1);
         $labels = [];
-        for ($i = 29; $i >= 0; --$i) {
-            $labels[] = now()->subDays($i)->format('Y-m-d');
+        for ($day = $from; $day <= $today; $day = $day->addDay()) {
+            $labels[] = $day->toDateString();
         }
 
-        $metrics = [
-            'Callouts' => ['model' => Callout::class, 'column' => 'created_at'],
-            'Trips' => ['model' => Trip::class, 'column' => 'created_at'],
-            'Users' => ['model' => User::class, 'column' => 'created_at'],
-        ];
+        $dailyActive = $this->platformCounters()->where('metric', ActiveUserCounter::metric('day'));
+        $activeUsers = (clone $dailyActive)->where('date', '>=', $from->toDateString())->pluck('total', 'date')->all();
 
-        $data = [];
+        return response()->json([
+            'tracking_since' => $dailyActive->min('date'),
+            'active_users' => $this->activeUserSummary(),
+            'labels' => $labels,
+            'series' => [
+                'active_users' => $this->alignTo($labels, $activeUsers),
+                'signups' => $this->alignTo($labels, $this->countPerDay(User::query(), 'created_at', $from)),
+                'trips' => $this->alignTo($labels, $this->countPerDay(Trip::query(), 'created_at', $from)),
+            ],
+            'monthly_active_users' => $this->monthlyActiveUsers(),
+            'activity' => $this->activity($from, $today->addDay(), $days),
+            'totals' => [
+                'users' => User::count(),
+                'trips' => Trip::count(),
+                'caves' => Cave::count(),
+                'cave_systems' => CaveSystem::count(),
+                'clubs' => Club::count(),
+            ],
+        ]);
+    }
 
-        foreach ($metrics as $label => $config) {
-            $modelClass = $config['model'];
-            $column = $config['column'];
+    /**
+     * Per-club popularity: membership, activity and page views. Active member
+     * counts of 1 or 2 are withheld so a small club's figure can't single anyone out.
+     */
+    public function clubs(Request $request): JsonResponse
+    {
+        $days = (int) ($request->validate(['days' => 'sometimes|integer|in:30,90,365'])['days'] ?? 30);
+        $from = CarbonImmutable::now()->startOfDay()->subDays($days - 1);
+        $thisMonth = ActiveUserCounter::periodStart('month');
 
-            $counts = $modelClass::where($column, '>=', $thirtyDaysAgo)
-                ->select(DB::raw("DATE($column) as date"), DB::raw('COUNT(*) as count'))
-                ->groupBy('date')
-                ->pluck('count', 'date')
-                ->toArray();
+        $activeMembers = DB::table('usage_counters')
+            ->where('metric', ActiveUserCounter::metric('month'))
+            ->where('club_id', '>', 0)
+            ->whereIn('date', [$thisMonth->toDateString(), $thisMonth->subMonth()->toDateString()])
+            ->get(['club_id', 'date', 'total'])
+            ->groupBy('club_id');
 
-            $sparkline = [];
-            foreach ($labels as $date) {
-                $sparkline[] = $counts[$date] ?? 0;
-            }
+        $newMembers = DB::table('club_user')
+            ->where('status', 'approved')
+            ->where('approved_at', '>=', $from)
+            ->groupBy('club_id')
+            ->selectRaw('club_id, COUNT(*) as total')
+            ->pluck('total', 'club_id');
 
-            $data[] = [
-                'label' => $label,
-                'sparkline' => $sparkline,
+        $tripsLogged = DB::table('club_user')
+            ->join('trip_user', 'trip_user.user_id', '=', 'club_user.user_id')
+            ->join('trips', 'trips.id', '=', 'trip_user.trip_id')
+            ->where('club_user.status', 'approved')
+            ->where('trips.created_at', '>=', $from)
+            ->groupBy('club_user.club_id')
+            ->selectRaw('club_user.club_id, COUNT(DISTINCT trips.id) as total')
+            ->pluck('total', 'club_id');
+
+        $views = ApiInteraction::where('trackable_type', Club::class)
+            ->where('created_at', '>=', $from)
+            ->groupBy('trackable_id')
+            ->selectRaw('trackable_id, COUNT(*) as total')
+            ->pluck('total', 'trackable_id');
+
+        $withheld = fn (?int $total) => $total !== null && $total > 0 && $total < 3 ? null : (int) $total;
+
+        $clubs = Club::where('is_active', true)
+            ->where('slug', '!=', Club::SLUG_DIRECT_INDIVIDUAL)
+            ->withCount('approvedUsers')
+            ->get()
+            ->map(function (Club $club) use ($activeMembers, $newMembers, $tripsLogged, $views, $thisMonth, $withheld) {
+                $active = collect($activeMembers[$club->id] ?? [])->mapWithKeys(fn ($row) => [CarbonImmutable::parse($row->date)->toDateString() => (int) $row->total]);
+
+                return [
+                    'id' => $club->id,
+                    'name' => $club->name,
+                    'slug' => $club->slug,
+                    'members' => $club->approved_users_count,
+                    'new_members' => (int) ($newMembers[$club->id] ?? 0),
+                    'trips_logged' => (int) ($tripsLogged[$club->id] ?? 0),
+                    'views' => (int) ($views[(string) $club->id] ?? 0),
+                    'active_members' => $withheld($active[$thisMonth->toDateString()] ?? 0),
+                    'active_members_last_month' => $withheld($active[$thisMonth->subMonth()->toDateString()] ?? 0),
+                ];
+            });
+
+        return response()->json([
+            'data' => $clubs->sortByDesc(fn (array $club) => [$club['active_members'] ?? 1, $club['trips_logged'], $club['members']])->values(),
+        ]);
+    }
+
+    private function platformCounters(): \Illuminate\Database\Query\Builder
+    {
+        return DB::table('usage_counters')->where('club_id', 0);
+    }
+
+    private function activeUserSummary(): array
+    {
+        $summary = [];
+        foreach (ActiveUserCounter::PERIODS as $period) {
+            $current = ActiveUserCounter::periodStart($period);
+            $previous = match ($period) {
+                'day' => $current->subDay(),
+                'week' => $current->subWeek(),
+                'month' => $current->subMonth(),
+            };
+
+            $totals = $this->platformCounters()
+                ->where('metric', ActiveUserCounter::metric($period))
+                ->whereIn('date', [$current->toDateString(), $previous->toDateString()])
+                ->pluck('total', 'date');
+
+            $summary[$period] = [
+                'current' => (int) ($totals[$current->toDateString()] ?? 0),
+                'previous' => (int) ($totals[$previous->toDateString()] ?? 0),
             ];
         }
 
-        return response()->json([
-            'labels' => $labels,
-            'data' => $data,
-        ]);
+        return $summary;
+    }
+
+    private function monthlyActiveUsers(): array
+    {
+        $first = ActiveUserCounter::periodStart('month')->subMonths(11);
+
+        $totals = $this->platformCounters()
+            ->where('metric', ActiveUserCounter::metric('month'))
+            ->where('date', '>=', $first->toDateString())
+            ->pluck('total', 'date');
+
+        $months = [];
+        for ($month = $first; $month->lte(CarbonImmutable::now()); $month = $month->addMonth()) {
+            $months[] = [
+                'month' => $month->format('Y-m'),
+                'total' => (int) ($totals[$month->toDateString()] ?? 0),
+            ];
+        }
+
+        return $months;
+    }
+
+    /**
+     * Totals for the selected window alongside the same-length window before it.
+     */
+    private function activity(CarbonImmutable $from, CarbonImmutable $to, int $days): array
+    {
+        $previousFrom = $from->subDays($days);
+
+        $inRange = fn ($query, string $column) => fn (CarbonImmutable $start, CarbonImmutable $end) => (clone $query)
+            ->where($column, '>=', $start)
+            ->where($column, '<', $end)
+            ->count();
+
+        $metrics = [
+            'signups' => ['New sign-ups', $inRange(User::query(), 'created_at')],
+            'trips' => ['Trips logged', $inRange(Trip::query(), 'created_at')],
+            'cavers' => ['Cavers on logged trips', fn (CarbonImmutable $start, CarbonImmutable $end) => DB::table('trip_user')
+                ->join('trips', 'trips.id', '=', 'trip_user.trip_id')
+                ->where('trips.created_at', '>=', $start)
+                ->where('trips.created_at', '<', $end)
+                ->distinct()
+                ->count('trip_user.user_id')],
+            'medals' => ['Medals earned', $inRange(DB::table('medal_user'), 'awarded_at')],
+            'collections' => ['Collections created', $inRange(Collection::query(), 'created_at')],
+            'suggested_edits' => ['Suggested edits', $inRange(SuggestedEdit::query(), 'created_at')],
+            'bookings' => ['Permit bookings', $inRange(Booking::query(), 'created_at')],
+            'callouts' => ['Callouts', $inRange(Callout::query(), 'created_at')],
+        ];
+
+        return collect($metrics)->map(fn (array $metric, string $key) => [
+            'key' => $key,
+            'label' => $metric[0],
+            'current' => $metric[1]($from, $to),
+            'previous' => $metric[1]($previousFrom, $from),
+        ])->values()->all();
+    }
+
+    private function countPerDay(Builder $query, string $column, CarbonImmutable $from): array
+    {
+        return $query
+            ->where($column, '>=', $from)
+            ->selectRaw("DATE({$column}) as day, COUNT(*) as total")
+            ->groupBy('day')
+            ->pluck('total', 'day')
+            ->all();
+    }
+
+    /**
+     * @param  list<string>  $labels
+     * @param  array<string, int|string>  $totals  keyed by Y-m-d
+     * @return list<int>
+     */
+    private function alignTo(array $labels, array $totals): array
+    {
+        return array_map(fn (string $date) => (int) ($totals[$date] ?? 0), $labels);
     }
 }
