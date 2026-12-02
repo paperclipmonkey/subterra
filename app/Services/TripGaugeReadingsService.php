@@ -178,7 +178,7 @@ class TripGaugeReadingsService
         $points = array_filter($points, fn ($p) => $p[0] >= $from->timestamp && $p[0] <= $until->timestamp);
         usort($points, fn ($a, $b) => $a[0] <=> $b[0]);
 
-        return array_values($points);
+        return $points;
     }
 
     /** @return list<array{0: int, 1: float}> */

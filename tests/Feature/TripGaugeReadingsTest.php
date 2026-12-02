@@ -52,9 +52,10 @@ class TripGaugeReadingsTest extends TestCase
         $this->assertSame(0.53, $river->readings['low']['value']);
         $this->assertSame(0.57, $river->readings['exit']['value']);
         // Three hours either side of the trip, level readings only.
-        $this->assertSame(['2026-03-14T08:00:00Z', 0.5], $river->readings['series'][0]);
-        $this->assertSame('2026-03-14T18:00:00Z', end($river->readings['series'])[0]);
-        $this->assertCount(41, $river->readings['series']);
+        $series = $river->readings['series'];
+        $this->assertSame(['2026-03-14T08:00:00Z', 0.5], $series[0]);
+        $this->assertSame('2026-03-14T18:00:00Z', $series[count($series) - 1][0]);
+        $this->assertCount(41, $series);
 
         $rain = TripGaugeReading::where('trip_id', $trip->id)->where('gauge_type', 'rain')->sole();
         $this->assertSame(9.6, $rain->readings['before_24h']);
@@ -150,7 +151,7 @@ class TripGaugeReadingsTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.gauges.0.name', 'Wookey')
             ->assertJsonPath('data.gauges.0.readings.entry.value', 0.565)
-            ->assertJsonPath('data.gauges.0.statistics.level.percentile', 53.0)
+            ->assertJsonPath('data.gauges.0.statistics.level.percentile', 53)
             ->assertJsonPath('data.gauges.0.statistics.level.month', 3)
             ->assertJsonPath('data.gauges.0.now.value', 1.16);
     }
