@@ -14,7 +14,8 @@ use Illuminate\Support\Facades\Log;
 class RiverLevelService
 {
     private const BASE_URL = 'https://environment.data.gov.uk/flood-monitoring/id';
-    private const CACHE_TTL = 900; // 15 minutes (API updates every 15 mins)
+    // The API updates every 15 minutes; gauges:warm refreshes the cache that often, so it never goes cold.
+    private const CACHE_TTL = 1800;
     private const METADATA_CACHE_TTL = 86400; // 24h - typical ranges rarely change
     private const TIMEOUT = 20; // EA flood-monitoring API is slow for non-hot data, especially on first hit
     private const RETRY_TIMES = 1;
@@ -34,9 +35,10 @@ class RiverLevelService
      * Includes trend, state, and normal range.
      *
      * @param string $rloiId The RLOI ID (e.g. 3059)
+     * @param bool $refresh fetch fresh readings even if some are cached
      * @return array|null The latest reading and station details
      */
-    public function getEnhancedReading(string $rloiId): ?array
+    public function getEnhancedReading(string $rloiId, bool $refresh = false): ?array
     {
         $stationRef = $this->resolveStationReference($rloiId);
 
@@ -44,7 +46,7 @@ class RiverLevelService
             return null;
         }
 
-        ['readings' => $readings, 'metadata' => $metadata] = $this->fetchReadingsAndMetadata($stationRef);
+        ['readings' => $readings, 'metadata' => $metadata] = $this->fetchReadingsAndMetadata($stationRef, $refresh);
 
         if (empty($readings)) {
             return null;
@@ -123,7 +125,7 @@ class RiverLevelService
      *
      * @return array{readings: array, metadata: array}
      */
-    private function fetchReadingsAndMetadata(string $stationRef): array
+    private function fetchReadingsAndMetadata(string $stationRef, bool $refresh = false): array
     {
         $readingsKey = "river_level_readings_{$stationRef}";
         $metadataKey = "river_level_metadata_{$stationRef}";
@@ -131,7 +133,7 @@ class RiverLevelService
         $readings = Cache::get($readingsKey);
         $metadata = Cache::get($metadataKey);
 
-        $needReadings = empty($readings);
+        $needReadings = $refresh || empty($readings);
         $needMetadata = $metadata === null;
 
         if (!$needReadings && !$needMetadata) {

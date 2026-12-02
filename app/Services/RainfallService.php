@@ -14,7 +14,8 @@ use Illuminate\Support\Facades\Log;
 class RainfallService
 {
     private const BASE_URL = 'https://environment.data.gov.uk/flood-monitoring/id';
-    private const CACHE_TTL = 900; // 15 minutes
+    // gauges:warm refreshes this every 15 minutes, so it never goes cold.
+    private const CACHE_TTL = 1800;
     private const METADATA_CACHE_TTL = 86400; // 24h
     private const TIMEOUT = 20; // EA flood-monitoring API is slow for non-hot data, especially on first hit
     private const RETRY_TIMES = 1;
@@ -25,11 +26,12 @@ class RainfallService
 
     /**
      * Fetch readings and station metadata concurrently, hitting only the
-     * endpoints whose cached value is missing.
+     * endpoints whose cached value is missing (or the readings regardless, on
+     * refresh).
      *
      * @return array{readings: ?array, metadata: ?array}
      */
-    public function getStationData(string $stationId): array
+    public function getStationData(string $stationId, bool $refresh = false): array
     {
         // Seven days of readings, so rainfall over the past week can be
         // compared with the gauge's history as well as the last 24 hours.
@@ -39,7 +41,7 @@ class RainfallService
         $readings = Cache::get($readingsKey);
         $metadata = Cache::get($metadataKey);
 
-        $needReadings = empty($readings);
+        $needReadings = $refresh || empty($readings);
         $needMetadata = $metadata === null;
 
         if (!$needReadings && !$needMetadata) {

@@ -37,7 +37,7 @@ class ComputeGaugeStatistics extends Command
             return self::FAILURE;
         }
 
-        $gauges = $this->gauges();
+        $gauges = Catchment::allGauges();
         if ($only = $this->option('gauge')) {
             $gauges = array_filter($gauges, fn ($g) => $g['ref'] === (string) $only);
         }
@@ -77,29 +77,5 @@ class ComputeGaugeStatistics extends Command
         $this->info("Computed {$computed}, up to date {$skipped}, failed {$failed}.");
 
         return $failed > 0 && $computed === 0 && $skipped === 0 ? self::FAILURE : self::SUCCESS;
-    }
-
-    /**
-     * Every distinct gauge across all catchments.
-     *
-     * @return array<string, array{type: string, ref: string, name: string}>
-     */
-    private function gauges(): array
-    {
-        $gauges = [];
-
-        foreach (Catchment::all() as $catchment) {
-            foreach ($catchment->gauges ?? [] as $gauge) {
-                $type = empty($gauge['type']) ? GaugeStatistic::TYPE_RIVER : $gauge['type'];
-                $ref = $type === GaugeStatistic::TYPE_RIVER ? ($gauge['rloi_id'] ?? null) : ($gauge['station_id'] ?? null);
-                if (empty($ref) || !in_array($type, [GaugeStatistic::TYPE_RIVER, GaugeStatistic::TYPE_RAIN], true)) {
-                    continue;
-                }
-
-                $gauges["{$type}:{$ref}"] ??= ['type' => $type, 'ref' => (string) $ref, 'name' => $gauge['name'] ?? $ref];
-            }
-        }
-
-        return $gauges;
     }
 }

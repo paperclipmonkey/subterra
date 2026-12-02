@@ -52,3 +52,6 @@ Schedule::command('audits:prune')->daily()->onOneServer();
 // weekly but only recomputes gauges whose statistics are missing or over a year
 // old, so each gauge pulls its five years of EA history about once a year.
 Schedule::command('gauges:compute-statistics')->weeklyOn(0, '03:17')->withoutOverlapping(120)->onOneServer();
+
+// Keep live gauge readings cached so the weather page never waits on the EA API.
+Schedule::command('gauges:warm')->everyFifteenMinutes()->withoutOverlapping(15)->onOneServer();
