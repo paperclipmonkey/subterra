@@ -136,4 +136,26 @@ class ImageProcessingServiceTest extends TestCase
         $this->assertSame('x_thumb.webp', $thumb);
         Storage::disk('media')->assertExists('cave_system_files/1/x_thumb.webp');
     }
+
+    #[Test]
+    public function a_large_jpeg_is_decoded_at_reduced_scale_and_keeps_its_exif_orientation(): void
+    {
+        if (!extension_loaded('imagick')) {
+            $this->markTestSkipped('ImageMagick extension not loaded');
+        }
+
+        $img = imagecreatetruecolor(4000, 3000);
+        ob_start();
+        imagejpeg($img);
+        imagedestroy($img);
+        $jpeg = (string) ob_get_clean();
+
+        // EXIF APP1 with Orientation = 6 (display rotated 90° clockwise), spliced in after SOI.
+        $exif = "Exif\x00\x00MM\x00\x2A\x00\x00\x00\x08\x00\x01\x01\x12\x00\x03\x00\x00\x00\x01\x00\x06\x00\x00\x00\x00\x00\x00";
+        $jpeg = substr($jpeg, 0, 2)."\xFF\xE1".pack('n', strlen($exif) + 2).$exif.substr($jpeg, 2);
+
+        $image = (new ImageProcessingService())->readToFit($jpeg, 1500);
+
+        $this->assertSame([1500, 2000], [$image->width(), $image->height()]);
+    }
 }

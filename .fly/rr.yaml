@@ -1,7 +1,30 @@
-# Octane passes the address, workers, timeouts and logging on the command line
-# (see supervisor/conf.d/octane.conf); only what it doesn't set lives here.
+# RoadRunner is started directly by supervisor (supervisor/conf.d/octane.conf)
+# rather than through `artisan octane:start`, which only launches rr and then
+# holds a fully booted app (~60MB) for as long as it runs. These are the
+# settings octane:start would pass; the worker count comes from OCTANE_WORKERS.
 version: '3'
 
+server:
+  command: '/usr/bin/php /var/www/html/vendor/bin/roadrunner-worker'
+  env:
+    - APP_BASE_PATH: /var/www/html
+    - LARAVEL_OCTANE: '1'
+
 http:
+  address: 127.0.0.1:8000
   # In MB. Matches PHP_POST_MAX_SIZE; nginx allows more.
   max_request_size: 500
+  pool:
+    max_jobs: 500
+    supervisor:
+      # config('octane.max_execution_time')
+      exec_ttl: 60s
+      # Restart a worker (after its current request) once its RSS passes this.
+      # An idle worker is ~90MB; ImageMagick can leave one far larger.
+      max_worker_memory: 192
+
+logs:
+  mode: production
+  level: warn
+  output: stdout
+  encoding: json

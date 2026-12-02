@@ -9,7 +9,9 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Intervention\Image\Drivers\Imagick\Driver as ImagickDriver;
 use Intervention\Image\Encoders\WebpEncoder;
+use Intervention\Image\Exceptions\DecoderException;
 use Intervention\Image\ImageManager;
+use Intervention\Image\Interfaces\ImageInterface;
 use Intervention\Image\Laravel\Facades\Image;
 
 class ImageProcessingService
@@ -75,6 +77,30 @@ class ImageProcessingService
     }
 
     /**
+     * Decode an image that is about to be scaled down to fit $maxSize. A JPEG is
+     * decoded at a reduced scale by libjpeg (never below $maxSize on its shorter
+     * side), so a phone photo is not first expanded to a full-size pixel cache:
+     * a 12MP photo decodes to a quarter of the memory, a 48MP one a sixteenth.
+     */
+    public function readToFit(string $bytes, int $maxSize): ImageInterface
+    {
+        if (config('image.driver') !== ImagickDriver::class || !str_starts_with($bytes, "\xFF\xD8\xFF")) {
+            return Image::read($bytes);
+        }
+
+        $imagick = new \Imagick();
+        $imagick->setOption('jpeg:size', $maxSize.'x'.$maxSize);
+
+        try {
+            $imagick->readImageBlob($bytes);
+        } catch (\ImagickException) {
+            throw new DecoderException('Unable to decode input');
+        }
+
+        return Image::read($imagick);
+    }
+
+    /**
      * Read a local file's bytes and check them against the raster allowlist.
      */
     private function readSupportedRasterFile(string $path): string
@@ -97,8 +123,8 @@ class ImageProcessingService
         $bytes = $this->readSupportedRasterFile($file->getPathname());
 
         try {
-            $image = Image::read($bytes)->scaleDown(1500, 1500)->encode(new WebpEncoder(quality: 60));
-        } catch (\Intervention\Image\Exceptions\DecoderException $e) {
+            $image = $this->readToFit($bytes, 1500)->scaleDown(1500, 1500)->encode(new WebpEncoder(quality: 60));
+        } catch (DecoderException $e) {
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'image' => 'The uploaded image format (e.g. HEIC) is not supported. Please upload a JPEG, PNG, or WebP image.',
             ]);
@@ -124,8 +150,8 @@ class ImageProcessingService
         $binaryData = $this->decodeBase64Image($base64DataUri);
 
         try {
-            $image = Image::read($binaryData)->scaleDown(1500, 1500)->encode(new WebpEncoder(quality: 60));
-        } catch (\Intervention\Image\Exceptions\DecoderException $e) {
+            $image = $this->readToFit($binaryData, 1500)->scaleDown(1500, 1500)->encode(new WebpEncoder(quality: 60));
+        } catch (DecoderException $e) {
             throw ValidationException::withMessages([
                 'image' => 'The uploaded image format is not supported. Please upload a JPEG, PNG, or WebP image.',
             ]);
@@ -161,9 +187,9 @@ class ImageProcessingService
                 // Force reading only the first page to save memory
                 $image = $manager->read($file->getPathname().'[0]');
             } else {
-                $image = Image::read($this->readSupportedRasterFile($file->getPathname()));
+                $image = $this->readToFit($this->readSupportedRasterFile($file->getPathname()), 300);
             }
-        } catch (\Intervention\Image\Exceptions\DecoderException $e) {
+        } catch (DecoderException $e) {
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'image' => 'The uploaded image format (e.g. HEIC) is not supported. Please upload a JPEG, PNG, or WebP image.',
             ]);
