@@ -134,7 +134,7 @@ class CaveWeatherController extends Controller
         $at = $latestTime ? Carbon::parse($latestTime) : now();
 
         return [
-            ...$this->period($statistic),
+            ...$statistic->period(),
             'level' => GaugeStatisticsService::contextFor($statistic, 'level', $latestValue, $at),
         ];
     }
@@ -153,19 +153,9 @@ class CaveWeatherController extends Controller
         $at = $totals['latest_time'] ? Carbon::parse($totals['latest_time']) : now();
 
         return [
-            ...$this->period($statistic),
+            ...$statistic->period(),
             'daily' => GaugeStatisticsService::contextFor($statistic, 'daily', $totals['last_24h_mm'], $at),
             'weekly' => GaugeStatisticsService::contextFor($statistic, 'weekly', $totals['last_7d_mm'], $at),
-        ];
-    }
-
-    private function period(GaugeStatistic $statistic): array
-    {
-        return [
-            'period_start' => $statistic->period_start->toDateString(),
-            'period_end' => $statistic->period_end->toDateString(),
-            'computed_at' => $statistic->computed_at->toIso8601String(),
-            'unit' => $statistic->statistics['unit'] ?? null,
         ];
     }
 

@@ -67,13 +67,16 @@ const props = defineProps({
   // [low, high] shaded behind the bars, e.g. the EA typical range.
   typicalRange: { type: Array, default: null },
   color: { type: String, default: '#1E88E5' },
+  // A second value to mark against the first, e.g. { value: 1.16, label: 'Now' }.
+  compare: { type: Object, default: null },
+  initialScope: { type: String, default: 'all' },
   chartId: { type: String, default: 'gauge-distribution' },
 })
 
-const scope = ref('all')
-
 const month = computed(() => monthName(props.context.month))
 const hasMonth = computed(() => !!props.context.histogram?.month_counts && props.context.month_samples > 0)
+
+const scope = ref(props.initialScope === 'month' && hasMonth.value ? 'month' : 'all')
 const decimals = computed(() => (props.unit === 'm' ? 2 : 1))
 const fmt = v => `${Number(v).toFixed(decimals.value)} ${props.unit}`
 
@@ -159,21 +162,22 @@ const arrow = trend => ({ Rising: ' ↑', Falling: ' ↓' }[trend] || '')
 
 // The end bins hold the extremes, so a value past them is drawn at the edge
 // and labelled as off the scale.
-const markerLabel = computed(() => {
-  const value = props.context.value
+const labelFor = (value, name, trend = null) => {
   if (value === null || value === undefined) return null
-  const label = `${props.valueLabel} ${fmt(value)}${arrow(props.trend)}`
+  const label = `${name} ${fmt(value)}${arrow(trend)}`
   const e = edges.value
   if (e.length && value > e[e.length - 1]) return `${label} — off the scale ▸`
   if (e.length && value < e[0]) return `◂ off the scale — ${label}`
   return label
-})
+}
+
+const markerLabel = computed(() => labelFor(props.context.value, props.valueLabel, props.trend))
 
 const chartOptions = computed(() => ({
   responsive: true,
   maintainAspectRatio: false,
   animation: false,
-  layout: { padding: { top: 20, right: 4 } },
+  layout: { padding: { top: props.compare ? 36 : 20, right: 4 } },
   plugins: {
     legend: { display: false },
     tooltip: {
@@ -188,6 +192,9 @@ const chartOptions = computed(() => ({
       edges: edges.value,
       typicalRange: props.typicalRange,
       color: props.color,
+      compare: props.compare
+        ? { value: props.compare.value, label: labelFor(props.compare.value, props.compare.label || 'Now') }
+        : null,
     },
   },
   scales: {
@@ -237,32 +244,38 @@ const markerPlugin = {
     ctx.restore()
   },
   afterDatasetsDraw(chart, _args, opts) {
-    if (opts?.value === null || opts?.value === undefined || !opts.edges?.length) return
-    const px = pixelFor(chart, opts.value, opts.edges)
-    if (px === null) return
-    const area = chart.chartArea
-    const ctx = chart.ctx
-    ctx.save()
-    ctx.strokeStyle = '#263238'
-    ctx.lineWidth = 2
-    ctx.setLineDash([4, 3])
-    ctx.beginPath()
-    ctx.moveTo(px, area.top)
-    ctx.lineTo(px, area.bottom)
-    ctx.stroke()
-    ctx.setLineDash([])
-    if (opts.label) {
-      ctx.font = '600 11px sans-serif'
-      const width = ctx.measureText(opts.label).width
-      // Keep the label inside the chart when the marker is near an edge.
-      let align = 'center'
-      if (px - width / 2 < area.left) align = 'left'
-      else if (px + width / 2 > area.right) align = 'right'
-      ctx.textAlign = align
-      ctx.fillStyle = '#263238'
-      ctx.fillText(opts.label, px, area.top - 7)
-    }
-    ctx.restore()
+    if (!opts?.edges?.length) return
+    drawMarker(chart, opts.value, opts.label, opts.edges, '#263238', 7)
+    if (opts.compare) drawMarker(chart, opts.compare.value, opts.compare.label, opts.edges, '#D32F2F', 23)
   },
+}
+
+function drawMarker(chart, value, label, edges, color, labelOffset) {
+  if (value === null || value === undefined) return
+  const px = pixelFor(chart, value, edges)
+  if (px === null) return
+  const area = chart.chartArea
+  const ctx = chart.ctx
+  ctx.save()
+  ctx.strokeStyle = color
+  ctx.lineWidth = 2
+  ctx.setLineDash([4, 3])
+  ctx.beginPath()
+  ctx.moveTo(px, area.top - labelOffset + 7)
+  ctx.lineTo(px, area.bottom)
+  ctx.stroke()
+  ctx.setLineDash([])
+  if (label) {
+    ctx.font = '600 11px sans-serif'
+    const width = ctx.measureText(label).width
+    // Keep the label inside the chart when the marker is near an edge.
+    let align = 'center'
+    if (px - width / 2 < area.left) align = 'left'
+    else if (px + width / 2 > area.right) align = 'right'
+    ctx.textAlign = align
+    ctx.fillStyle = color
+    ctx.fillText(label, px, area.top - labelOffset)
+  }
+  ctx.restore()
 }
 </script>

@@ -40,4 +40,15 @@ class GaugeStatistic extends Model
         'statistics' => 'array',
         'computed_at' => 'datetime',
     ];
+
+    /** The history the distribution covers, for captions. */
+    public function period(): array
+    {
+        return [
+            'period_start' => $this->period_start->toDateString(),
+            'period_end' => $this->period_end->toDateString(),
+            'computed_at' => $this->computed_at->toIso8601String(),
+            'unit' => $this->statistics['unit'] ?? null,
+        ];
+    }
 }

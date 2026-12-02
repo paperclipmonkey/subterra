@@ -218,6 +218,7 @@ Route::middleware(['auth:sanctum', ApiIsAuthenticated::class])->group(function (
 // Public Trip Access
 Route::get('/trips/{trip}', [App\Http\Controllers\TripController::class, 'show'])
     ->middleware(\App\Http\Middleware\TrackApiInteraction::class.':'.\App\Models\Trip::class);
+Route::get('/trips/{trip}/conditions', [App\Http\Controllers\TripConditionsController::class, 'show']);
 
 // Public embeddable permit calendar (availability only — no personal data).
 // Powers the iframe embed an access officer can drop into an external website.
