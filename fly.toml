@@ -32,9 +32,10 @@ swap_size_mb = 512
   GOOGLE_REDIRECT_URL="https://subterra.world/api/google/callback"
   QUEUE_CONNECTION="database"
   TWILIO_ENABLED='false'
-  # Octane workers each hold a booted app (~80-100MB), alongside nginx, the Pip
-  # php-fpm pool, the queue worker and the scheduler.
-  OCTANE_WORKERS='8'
+  # Each Octane worker holds a booted app (~60MB private, ~90MB RSS). Traffic
+  # peaks at ~4 concurrent requests per machine, and on one shared vCPU more
+  # workers add memory, not throughput.
+  OCTANE_WORKERS='4'
   APP_NAME='Subterra.world'
 
 
@@ -56,4 +57,4 @@ swap_size_mb = 512
 
 [[vm]]
   size = 'shared-cpu-1x'
-  memory = "2048mb"
+  memory = "1024mb"

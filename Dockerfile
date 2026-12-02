@@ -14,7 +14,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     COMPOSER_ALLOW_SUPERUSER=1 \
     COMPOSER_HOME=/composer \
     COMPOSER_MAX_PARALLEL_HTTP=24 \
-    OCTANE_WORKERS=8 \
+    OCTANE_WORKERS=4 \
     PHP_DATE_TIMEZONE=UTC \
     PHP_DISPLAY_ERRORS=Off \
     PHP_ERROR_REPORTING=22527 \
@@ -50,6 +50,8 @@ RUN apt-get update \
     && ln -sf /usr/sbin/php-fpm${PHP_VERSION} /usr/sbin/php-fpm \
     && mkdir -p /var/www/html/public && echo "index" > /var/www/html/public/index.php \
     && sed -i 's/rights="none" pattern="PDF"/rights="read|write" pattern="PDF"/' /etc/ImageMagick-6/policy.xml \
+    && sed -i 's/name="memory" value="[^"]*"/name="memory" value="256MiB"/' /etc/ImageMagick-6/policy.xml \
+    && grep -q 'name="memory" value="256MiB"' /etc/ImageMagick-6/policy.xml \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/* /usr/share/doc/*
 

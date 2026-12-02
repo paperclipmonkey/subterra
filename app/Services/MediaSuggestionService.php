@@ -8,7 +8,6 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Intervention\Image\Encoders\WebpEncoder;
-use Intervention\Image\Laravel\Facades\Image;
 
 class MediaSuggestionService
 {
@@ -215,7 +214,7 @@ class MediaSuggestionService
 
         try {
             try {
-                $image = Image::read($this->imageProcessingService->decodeBase64Image($base64))
+                $image = $this->imageProcessingService->readToFit($this->imageProcessingService->decodeBase64Image($base64), 1500)
                     ->scaleDown(1500, 1500)
                     ->encode(new WebpEncoder(quality: 80));
             } catch (\Intervention\Image\Exceptions\DecoderException $e) {
@@ -273,7 +272,7 @@ class MediaSuggestionService
         // Use simple direct storage logic
         try {
             try {
-                $image = Image::read($this->imageProcessingService->decodeBase64Image($base64))
+                $image = $this->imageProcessingService->readToFit($this->imageProcessingService->decodeBase64Image($base64), 1500)
                     ->scaleDown(1500, 1500)
                     ->encode(new WebpEncoder(quality: 60));
             } catch (\Intervention\Image\Exceptions\DecoderException $e) {
