@@ -30,6 +30,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->web(append: \App\Http\Middleware\SetFrameHeaders::class);
         $middleware->statefulApi();
         $middleware->api(prepend: \App\Http\Middleware\ServerTiming::class);
+        $middleware->api(append: \App\Http\Middleware\RecordActiveUser::class);
         $middleware->redirectGuestsTo('/login');
     })
     ->withExceptions(function (Exceptions $exceptions) {

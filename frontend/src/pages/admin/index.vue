@@ -184,11 +184,11 @@
       <v-row>
         <v-col cols="12" sm="6" md="4" lg="3">
           <v-card to="/admin/dashboard" link hover class="admin-card">
-            <v-card-item title="Traffic Dashboard">
+            <v-card-item title="Usage Dashboard">
               <template #prepend>
                 <v-icon color="grey-darken-2" :icon="mdiChartLine" />
               </template>
-              <v-card-subtitle>API trends & popular records</v-card-subtitle>
+              <v-card-subtitle>Active users, activity & popular records</v-card-subtitle>
             </v-card-item>
           </v-card>
         </v-col>
