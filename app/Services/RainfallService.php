@@ -4,30 +4,33 @@ declare(strict_types=1);
 
 namespace App\Services;
 
-use Exception;
-use Illuminate\Http\Client\Pool;
+use App\Services\EnvironmentAgency\EaClient;
 use Illuminate\Http\Client\Response;
-use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Log;
 
 class RainfallService
 {
+    public function __construct(private readonly EaClient $ea)
+    {
+    }
+
     private const BASE_URL = 'https://environment.data.gov.uk/flood-monitoring/id';
-    // gauges:warm refreshes this every 15 minutes, so it never goes cold.
-    private const CACHE_TTL = 1800;
-    private const METADATA_CACHE_TTL = 86400; // 24h
-    private const TIMEOUT = 20; // EA flood-monitoring API is slow for non-hot data, especially on first hit
-    private const RETRY_TIMES = 1;
-    private const RETRY_DELAY_MS = 500;
+
+    /*
+     * How long a page view uses cached data without asking the EA again.
+     * gauges:warm refreshes readings every 15 minutes, so a page normally
+     * never fetches; these only matter when that job is failing.
+     */
+    private const READINGS_FRESH = 2 * 3600;
+    private const METADATA_FRESH = 86400;
 
     /** Seven days of 15-minute readings (672), with a little slack. */
     private const READINGS_LIMIT = 700;
 
     /**
-     * Fetch readings and station metadata concurrently, hitting only the
-     * endpoints whose cached value is missing (or the readings regardless, on
-     * refresh).
+     * Readings and station metadata, from the cache where it's fresh enough,
+     * fetching the rest together. A page view (the default) waits only
+     * briefly on the EA; with $refresh, as gauges:warm does, it fetches fresh
+     * readings and waits out the EA's slow first response.
      *
      * @return array{readings: ?array, metadata: ?array}
      */
@@ -35,60 +38,42 @@ class RainfallService
     {
         // Seven days of readings, so rainfall over the past week can be
         // compared with the gauge's history as well as the last 24 hours.
-        $readingsKey = "rainfall_readings_7d_{$stationId}";
-        $metadataKey = "rainfall_metadata_{$stationId}";
+        $values = $this->ea->remember([
+            'readings' => [
+                'key' => self::readingsKey($stationId),
+                'url' => self::BASE_URL."/stations/{$stationId}/readings?_limit=".self::READINGS_LIMIT.'&_sorted',
+                'fresh' => $refresh ? 0 : self::READINGS_FRESH,
+                'parse' => fn (Response $r) => $this->parseReadings($r),
+            ],
+            'metadata' => [
+                'key' => "rainfall_metadata_{$stationId}",
+                'url' => self::BASE_URL."/stations/{$stationId}",
+                'fresh' => self::METADATA_FRESH,
+                'parse' => fn (Response $r) => $this->parseMetadata($r, $stationId),
+            ],
+        ], $refresh ? EaClient::PATIENT : EaClient::INTERACTIVE);
 
-        $readings = Cache::get($readingsKey);
-        $metadata = Cache::get($metadataKey);
+        return ['readings' => $values['readings'] ?: null, 'metadata' => $values['metadata'] ?: null];
+    }
 
-        $needReadings = $refresh || empty($readings);
-        $needMetadata = $metadata === null;
+    /**
+     * Whether a gauge has no readings yet only because the EA is still
+     * building its first answer, so the page should ask again shortly.
+     */
+    public function isWarming(string $stationId): bool
+    {
+        return $this->ea->isWarming(self::readingsKey($stationId));
+    }
 
-        if (!$needReadings && !$needMetadata) {
-            return ['readings' => $readings, 'metadata' => $metadata];
-        }
+    /** When the gauge's readings were last fetched, or null if never. */
+    public function readingsFetchedAt(string $stationId): ?int
+    {
+        return $this->ea->fetchedAt(self::readingsKey($stationId));
+    }
 
-        try {
-            $responses = Http::pool(function (Pool $pool) use ($stationId, $needReadings, $needMetadata) {
-                $requests = [];
-                if ($needReadings) {
-                    $requests[] = $pool->as('readings')->timeout(self::TIMEOUT)
-                        ->retry(self::RETRY_TIMES, self::RETRY_DELAY_MS)
-                        ->get(self::BASE_URL."/stations/{$stationId}/readings?_limit=".self::READINGS_LIMIT.'&_sorted');
-                }
-                if ($needMetadata) {
-                    $requests[] = $pool->as('metadata')->timeout(self::TIMEOUT)
-                        ->retry(self::RETRY_TIMES, self::RETRY_DELAY_MS)
-                        ->get(self::BASE_URL."/stations/{$stationId}");
-                }
-
-                return $requests;
-            });
-        } catch (Exception $e) {
-            Log::error('Rainfall Service fetch exception', ['message' => $e->getMessage(), 'station' => $stationId]);
-
-            return ['readings' => $readings, 'metadata' => $metadata];
-        }
-
-        if ($needReadings) {
-            $fetched = $this->parseReadings($responses['readings'] ?? null, $stationId);
-            // Don't cache a failed/empty fetch, so a transient timeout doesn't
-            // blank the gauge for the whole cache window.
-            if (!empty($fetched)) {
-                Cache::put($readingsKey, $fetched, self::CACHE_TTL);
-                $readings = $fetched;
-            }
-        }
-
-        if ($needMetadata) {
-            $fetched = $this->parseMetadata($responses['metadata'] ?? null, $stationId);
-            if ($fetched !== null) {
-                Cache::put($metadataKey, $fetched, self::METADATA_CACHE_TTL);
-                $metadata = $fetched;
-            }
-        }
-
-        return ['readings' => $readings, 'metadata' => $metadata];
+    private static function readingsKey(string $stationId): string
+    {
+        return "rainfall_readings_7d_{$stationId}";
     }
 
     /**
@@ -182,60 +167,24 @@ class RainfallService
         ));
     }
 
-    /**
-     * A pooled request that times out comes back as a Throwable, not a Response.
-     *
-     * @param Response|\Throwable|null $response
-     */
-    private function parseReadings($response, string $stationId): ?array
+    private function parseReadings(Response $response): array
     {
-        if ($response instanceof Response) {
-            if (!$response->successful()) {
-                return null;
-            }
-
-            $items = $response->json()['items'] ?? [];
-
-            return array_map(function ($item) {
-                return [
-                    'dateTime' => $item['dateTime'],
-                    'value' => $item['value'],
-                    'measure' => $item['measure'] ?? '',
-                ];
-            }, $items);
-        }
-
-        if ($response instanceof \Throwable) {
-            Log::error('Rainfall Service readings exception', ['message' => $response->getMessage(), 'station' => $stationId]);
-        }
-
-        return null;
+        return array_map(fn ($item) => [
+            'dateTime' => $item['dateTime'],
+            'value' => $item['value'],
+            'measure' => $item['measure'] ?? '',
+        ], $response->json()['items'] ?? []);
     }
 
-    /**
-     * @param Response|\Throwable|null $response
-     */
-    private function parseMetadata($response, string $stationId): ?array
+    private function parseMetadata(Response $response, string $stationId): array
     {
-        if ($response instanceof Response) {
-            if (!$response->successful()) {
-                return null;
-            }
+        $items = $response->json()['items'] ?? [];
 
-            $items = $response->json()['items'] ?? [];
-
-            return [
-                'label' => $items['label'] ?? $stationId,
-                'lat' => $items['lat'] ?? null,
-                'long' => $items['long'] ?? null,
-                'measures' => $items['measures'] ?? [],
-            ];
-        }
-
-        if ($response instanceof \Throwable) {
-            Log::error('Rainfall Service metadata exception', ['message' => $response->getMessage(), 'station' => $stationId]);
-        }
-
-        return null;
+        return [
+            'label' => $items['label'] ?? $stationId,
+            'lat' => $items['lat'] ?? null,
+            'long' => $items['long'] ?? null,
+            'measures' => $items['measures'] ?? [],
+        ];
     }
 }

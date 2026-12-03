@@ -177,6 +177,31 @@
           </v-card>
         </v-col>
 
+        <v-col v-if="pendingGauges.length > 0" cols="12">
+          <!-- Gauges whose readings the Environment Agency is still preparing -->
+          <v-card
+            v-for="gauge in pendingGauges"
+            :key="`pending-${gauge.type}-${gauge.ref}`"
+            class="mb-4 rounded-lg"
+            elevation="1"
+            :data-testid="`pending-gauge-${gauge.ref}`"
+          >
+            <v-card-title class="text-body-large font-weight-bold">{{ gauge.name }}</v-card-title>
+            <v-card-subtitle>{{ gauge.type === 'river' ? 'River level' : 'Rainfall' }} &middot; Environment Agency</v-card-subtitle>
+            <v-card-text>
+              <template v-if="gaugeRetriesLeft > 0">
+                <v-progress-linear indeterminate height="2" class="mb-2" />
+                <span class="text-body-small text-medium-emphasis">
+                  The Environment Agency is still preparing this gauge's readings. They'll appear here in a moment.
+                </span>
+              </template>
+              <span v-else class="text-body-small text-medium-emphasis">
+                The Environment Agency hasn't sent this gauge's readings yet. Try again in a few minutes.
+              </span>
+            </v-card-text>
+          </v-card>
+        </v-col>
+
         <v-col v-if="weatherData.rain_gauges && weatherData.rain_gauges.length > 0" cols="12">
           <!-- Rain Gauge Charts (One per gauge) -->
           <v-card v-for="(gauge, index) in weatherData.rain_gauges" :key="`rain-${gauge.station_id}`" class="mb-4 rounded-lg" elevation="1" :data-testid="`rain-gauge-${gauge.station_id}`">
@@ -300,7 +325,7 @@
 <script setup>
 import { mdiArrowBottomRight, mdiArrowTopRight, mdiMapMarker, mdiMinus, mdiOpenInNew, mdiWeatherCloudy, mdiWeatherCloudyClock, mdiWeatherFog, mdiWeatherLightning, mdiWeatherNight, mdiWeatherNightPartlyCloudy, mdiWeatherPartlyCloudy, mdiWeatherRainy, mdiWeatherSnowy, mdiWeatherSnowyRainy, mdiWeatherSunny, mdiWeatherTornado, mdiWeatherWindy } from '@mdi/js'
 
-import { ref, reactive, onMounted, computed } from 'vue'
+import { ref, reactive, onMounted, onBeforeUnmount, computed } from 'vue'
 import { Bar, Line } from 'vue-chartjs'
 import { Chart as ChartJS, Title, Tooltip, Legend, BarElement, CategoryScale, LinearScale, PointElement, LineElement, Filler, TimeScale } from 'chart.js'
 import 'chartjs-adapter-moment'
@@ -324,6 +349,15 @@ const weatherData = ref(null)
 const historicData = ref(null)
 const location = ref({ lat: 0, lng: 0 })
 const caveName = ref('')
+
+// The Environment Agency can take longer to build a gauge's first answer than
+// the API waits for, but has it ready moments later. Gauges it's still
+// preparing come back as pending_gauges, and are asked for again quietly.
+const GAUGE_RETRY_DELAY_MS = 15000
+const GAUGE_RETRIES = 3
+const gaugeRetriesLeft = ref(GAUGE_RETRIES)
+let gaugeRetryTimer = null
+const pendingGauges = computed(() => weatherData.value?.pending_gauges || [])
 
 // Draws a dashed vertical line at the current time, lightly shades the
 // forecast region to its right, and labels it "Now".
@@ -741,6 +775,7 @@ const fetchWeatherData = async () => {
     }
 
     fetchHistoricData()
+    scheduleGaugeRetry()
 
   } catch (err) {
     console.error('Error fetching weather:', err)
@@ -749,6 +784,34 @@ const fetchWeatherData = async () => {
     loading.value = false
   }
 }
+
+const scheduleGaugeRetry = () => {
+  clearTimeout(gaugeRetryTimer)
+  if (!pendingGauges.value.length || gaugeRetriesLeft.value <= 0) return
+  gaugeRetryTimer = setTimeout(retryPendingGauges, GAUGE_RETRY_DELAY_MS)
+}
+
+const retryPendingGauges = async () => {
+  gaugeRetriesLeft.value -= 1
+  try {
+    const response = await api.get(`/api/caves/${props.caveId}/weather/forecast`)
+    const fresh = response.data.data
+    if (fresh) {
+      weatherData.value = {
+        ...weatherData.value,
+        river_levels: fresh.river_levels,
+        rain_gauges: fresh.rain_gauges,
+        pending_gauges: fresh.pending_gauges || [],
+      }
+    }
+  } catch (e) {
+    // Keep what's shown; the next retry may do better.
+    console.error('Failed to refresh gauges', e)
+  }
+  scheduleGaugeRetry()
+}
+
+onBeforeUnmount(() => clearTimeout(gaugeRetryTimer))
 
 const fetchHistoricData = async () => {
   try {

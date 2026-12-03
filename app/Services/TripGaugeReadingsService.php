@@ -7,10 +7,9 @@ namespace App\Services;
 use App\Models\GaugeStatistic;
 use App\Models\Trip;
 use App\Models\TripGaugeReading;
+use App\Services\EnvironmentAgency\EaClient;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
@@ -31,7 +30,6 @@ class TripGaugeReadingsService
 {
     private const FLOOD_MONITORING_URL = 'https://environment.data.gov.uk/flood-monitoring/id';
     private const FLOOD_MONITORING_DAYS = 27;
-    private const TIMEOUT = 60;
 
     private const RIVER_MARGIN = 3 * 3600;
     private const NEAREST_WITHIN = 3600;
@@ -43,6 +41,7 @@ class TripGaugeReadingsService
     public function __construct(
         private readonly RiverLevelService $rivers,
         private readonly GaugeStatisticsService $statistics,
+        private readonly EaClient $ea,
     ) {
     }
 
@@ -162,7 +161,7 @@ class TripGaugeReadingsService
      */
     private function series(string $type, string $ref, CarbonImmutable $from, CarbonImmutable $until): array
     {
-        $stationRef = $type === GaugeStatistic::TYPE_RIVER ? $this->rivers->resolveStationReference($ref) : $ref;
+        $stationRef = $type === GaugeStatistic::TYPE_RIVER ? $this->rivers->resolveStationReference($ref, EaClient::PATIENT) : $ref;
         if (!$stationRef) {
             return [];
         }
@@ -184,16 +183,15 @@ class TripGaugeReadingsService
     /** @return list<array{0: int, 1: float}> */
     private function floodMonitoring(string $type, string $stationRef, CarbonImmutable $from, CarbonImmutable $until): array
     {
-        $response = Http::timeout(self::TIMEOUT)->retry(1, 1000, throw: false)
-            ->get(self::FLOOD_MONITORING_URL."/stations/{$stationRef}/readings", [
-                'startdate' => $from->toDateString(),
-                'enddate' => $until->toDateString(),
-                '_limit' => 10000,
-            ]);
+        // A queued job, so it can wait out the EA's slow first answer for a
+        // date range nobody has asked for before.
+        $response = $this->ea->get(self::FLOOD_MONITORING_URL."/stations/{$stationRef}/readings?".http_build_query([
+            'startdate' => $from->toDateString(),
+            'enddate' => $until->toDateString(),
+            '_limit' => 10000,
+        ]), EaClient::PATIENT);
 
-        if (!$response->successful()) {
-            Log::warning('Trip gauge readings: flood-monitoring fetch failed', ['station' => $stationRef, 'status' => $response->status()]);
-
+        if (!$response) {
             return [];
         }
 
