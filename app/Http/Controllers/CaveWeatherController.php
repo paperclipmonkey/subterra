@@ -53,6 +53,9 @@ class CaveWeatherController extends Controller
         // Fetch River Levels and Rain Gauges
         $riverLevels = [];
         $rainGauges = [];
+        // Gauges with no readings yet only because the EA was slow to build
+        // its first answer: the page asks again shortly, when it'll be ready.
+        $pendingGauges = [];
         $cave->load('system.catchment');
 
         if ($cave->system && $cave->system->catchment && !empty($cave->system->catchment->gauges)) {
@@ -80,6 +83,8 @@ class CaveWeatherController extends Controller
                                     $enhancedData['latest_time']
                                 ),
                             ];
+                        } elseif ($this->riverLevelService->isWarming((string) $gauge['rloi_id'])) {
+                            $pendingGauges[] = ['type' => 'river', 'name' => $gauge['name'], 'ref' => (string) $gauge['rloi_id']];
                         }
                     }
                 }
@@ -99,6 +104,8 @@ class CaveWeatherController extends Controller
                             'totals' => $totals,
                             'statistics' => $this->rainStatistics((string) $gauge['station_id'], $totals),
                         ];
+                    } elseif ($this->rainfallService->isWarming((string) $gauge['station_id'])) {
+                        $pendingGauges[] = ['type' => 'rain', 'name' => $gauge['name'], 'ref' => (string) $gauge['station_id']];
                     }
                 }
             }
@@ -116,6 +123,7 @@ class CaveWeatherController extends Controller
                 'daily' => $forecast['daily'] ?? null,
                 'river_levels' => $riverLevels,
                 'rain_gauges' => $rainGauges,
+                'pending_gauges' => $pendingGauges,
             ],
         ]);
     }

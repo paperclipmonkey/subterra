@@ -292,13 +292,20 @@ class CaveWeatherTest extends TestCase
             ], 200),
         ]);
 
+        // The EA being slow to build a first answer is expected: no error is
+        // logged (they go to Slack), and the page is told to ask again.
+        \Illuminate\Support\Facades\Log::spy();
+
         $first = $this->getJson("/api/caves/{$cave->slug}/weather/forecast");
         $first->assertStatus(200);
         $this->assertCount(0, $first->json('data.river_levels'));
+        $this->assertSame([['type' => 'river', 'name' => 'Wookey', 'ref' => '3059']], $first->json('data.pending_gauges'));
 
         $second = $this->getJson("/api/caves/{$cave->slug}/weather/forecast");
         $second->assertStatus(200);
         $this->assertCount(1, $second->json('data.river_levels'));
+        $this->assertSame([], $second->json('data.pending_gauges'));
+        \Illuminate\Support\Facades\Log::shouldNotHaveReceived('error');
         $this->assertEquals(0.55, $second->json('data.river_levels.0.latest_value'));
     }
 

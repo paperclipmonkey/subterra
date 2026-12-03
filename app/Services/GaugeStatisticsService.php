@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Models\GaugeStatistic;
+use App\Services\EnvironmentAgency\EaClient;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\Http;
@@ -90,7 +91,7 @@ class GaugeStatisticsService
      */
     public function computeRiver(string $rloiId, int $years = self::DEFAULT_YEARS, ?CarbonImmutable $until = null): ?GaugeStatistic
     {
-        $stationRef = $this->riverLevelService->resolveStationReference($rloiId);
+        $stationRef = $this->riverLevelService->resolveStationReference($rloiId, EaClient::PATIENT);
         if (!$stationRef) {
             throw new RuntimeException("Could not resolve RLOI ID {$rloiId} to a station");
         }
