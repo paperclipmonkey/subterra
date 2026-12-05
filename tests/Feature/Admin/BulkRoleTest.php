@@ -60,7 +60,7 @@ class BulkRoleTest extends TestCase
         $admin = User::factory()->admin()->create();
         $users = User::factory()->count(2)->create();
         $users->each->assignRole('pip_access');
-        $untouched = User::factory()->withPipAccess()->create();
+        $untouched = User::factory()->pipAccess()->create();
 
         $this->actingAs($admin)
             ->putJson('/api/admin/users/bulk-role/pip_access', [
