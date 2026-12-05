@@ -252,6 +252,7 @@ Route::prefix('admin')->middleware('auth:sanctum')->group(function () {
     // Platform Admin — users, clubs, pages, comms, tasks, dashboard, suggested edits
     Route::middleware(ApiIsAdmin::class.':platform_admin')->group(function () {
         Route::get('/users', [UserController::class, 'adminIndex'])->name('admin.users.index');
+        Route::put('/users/bulk-role/{role}', [UserController::class, 'bulkRole'])->name('admin.users.bulk-role');
         Route::put('/users/{user_without_scopes}/toggle-admin', [UserController::class, 'toggleAdmin'])
             ->withoutScopedBindings()
             ->name('admin.users.toggle-admin');

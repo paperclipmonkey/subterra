@@ -1,13 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 
-// Mock vue-router
+// Mock vue-router. The query is mutable so a test can open the page the way
+// the clubs page links to it (?club=<slug>).
+const routeQuery = {}
 vi.mock('vue-router', () => ({
     useRouter: () => ({
         push: vi.fn()
     }),
     useRoute: () => ({
-        query: {}
+        query: routeQuery
     })
 }))
 
@@ -49,6 +51,7 @@ const mockUsers = [
 describe('Admin Users Page', () => {
     beforeEach(() => {
         vi.clearAllMocks()
+        for (const key of Object.keys(routeQuery)) delete routeQuery[key]
         mockGet.mockResolvedValue({ data: { data: mockUsers } })
     })
 
@@ -131,5 +134,99 @@ describe('Admin Users Page', () => {
         // User One should be removed from the list
         expect(wrapper.text()).not.toContain('User One')
         expect(wrapper.text()).toContain('User Two')
+    })
+
+    describe('club-wide feature access', () => {
+        const caving = { id: 10, name: 'Caving Club', slug: 'caving-club', status: 'approved' }
+        const potholers = { id: 11, name: 'Potholers', slug: 'potholers', status: 'approved' }
+        const role = (slug) => ({ id: slug, name: slug, slug })
+
+        const clubUsers = [
+            // The acting admin (id 1) is a member, but must never be sent.
+            { id: 1, name: 'Me Admin', email: 'me@example.com', clubs: [caving], roles: [role('platform_admin')], created_at: '2024-01-01T12:00:00Z' },
+            { id: 2, name: 'Has Access', email: 'a@example.com', clubs: [caving], roles: [role('callout_access')], created_at: '2024-01-02T12:00:00Z' },
+            { id: 3, name: 'No Access', email: 'b@example.com', clubs: [caving], roles: [], created_at: '2024-01-03T12:00:00Z' },
+            { id: 4, name: 'Pending Member', email: 'c@example.com', clubs: [{ ...caving, status: 'pending' }], roles: [], created_at: '2024-01-04T12:00:00Z' },
+            { id: 5, name: 'Other Club', email: 'd@example.com', clubs: [potholers], roles: [], created_at: '2024-01-05T12:00:00Z' },
+        ]
+
+        const stubs = {
+            'v-container': { template: '<div><slot /></div>' },
+            'v-row': { template: '<div><slot /></div>' },
+            'v-col': { template: '<div><slot /></div>' },
+            'v-data-table': {
+                props: ['items'],
+                template: '<div><div v-for="item in items" :key="item.id" class="user-row">{{ item.name }}</div></div>',
+            },
+            'v-alert': { template: '<div class="v-alert" v-bind="$attrs"><slot /></div>' },
+            'v-btn': {
+                inheritAttrs: false,
+                props: ['disabled'],
+                template: '<button class="v-btn" :data-test="$attrs[\'data-test\']" :disabled="disabled" @click="$emit(\'click\', $event)"><slot /></button>',
+            },
+            'v-dialog': { props: ['modelValue'], template: '<div v-if="modelValue" class="v-dialog"><slot /></div>' },
+            'v-card': { template: '<div v-bind="$attrs"><slot /></div>' },
+            'v-card-title': { template: '<div><slot /></div>' },
+            'v-card-text': { template: '<div><slot /></div>' },
+            'v-card-actions': { template: '<div><slot /></div>' },
+            'v-autocomplete': true,
+            'v-select': true,
+            'v-text-field': true,
+            'v-tooltip': true,
+            'v-icon': true,
+            'v-spacer': true,
+            'v-chip': true,
+        }
+
+        const flush = () => new Promise(resolve => setTimeout(resolve, 0))
+
+        it('narrows to a club\'s approved members and grants callout access to them', async () => {
+            routeQuery.club = 'caving-club'
+            mockGet.mockResolvedValue({ data: { data: clubUsers } })
+            mockPut.mockResolvedValue({
+                data: {
+                    changed: 1,
+                    skipped: 0,
+                    data: [
+                        { ...clubUsers[1] },
+                        { ...clubUsers[2], roles: [role('callout_access')] },
+                    ],
+                },
+            })
+
+            const wrapper = mount(Users, { global: { stubs } })
+            await flush()
+            await wrapper.vm.$nextTick()
+
+            const names = wrapper.findAll('.user-row').map(r => r.text())
+            expect(names).toEqual(['Me Admin', 'Has Access', 'No Access'])
+            expect(wrapper.find('[data-test="bulk-bar"]').text()).toContain('3')
+
+            await wrapper.find('[data-test="bulk-grant-callout"]').trigger('click')
+            const dialog = wrapper.find('[data-test="bulk-dialog"]')
+            expect(dialog.text()).toContain('Caving Club')
+            // Only "No Access" lacks the role; the admin is never changed.
+            expect(dialog.text()).toContain('1 will change')
+
+            await wrapper.find('[data-test="bulk-confirm"]').trigger('click')
+            await flush()
+
+            expect(mockPut).toHaveBeenCalledWith('/api/admin/users/bulk-role/callout_access', {
+                user_ids: [2, 3],
+                grant: true,
+            })
+            expect(wrapper.find('.v-dialog').exists()).toBe(false)
+        })
+
+        it('shows no bulk actions until the list is filtered', async () => {
+            mockGet.mockResolvedValue({ data: { data: clubUsers } })
+
+            const wrapper = mount(Users, { global: { stubs } })
+            await flush()
+            await wrapper.vm.$nextTick()
+
+            expect(wrapper.findAll('.user-row')).toHaveLength(5)
+            expect(wrapper.find('[data-test="bulk-bar"]').exists()).toBe(false)
+        })
     })
 })

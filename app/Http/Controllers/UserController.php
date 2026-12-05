@@ -21,6 +21,11 @@ use Illuminate\Support\Facades\DB;
 
 class UserController extends Controller
 {
+    /**
+     * Roles that bulkRole() may change: per-user feature opt-ins, not authority.
+     */
+    private const BULK_ROLES = ['callout_access', 'pip_access'];
+
     public function index(Request $request): ResourceCollection
     {
         $currentUser = auth()->user();
@@ -258,6 +263,62 @@ class UserController extends Controller
         $user->load('roles');
 
         return new UserDetailEmailResource($user);
+    }
+
+    /**
+     * Grant or revoke a feature-access role for many users at once — e.g. turn
+     * callout access on for every member of a club. The admin UI sends the ids
+     * of whichever users its filters (club, current access) have narrowed to.
+     *
+     * Only the opt-in feature roles can be changed in bulk. Admin and officer
+     * roles carry real authority (and duty officers need a verified phone), so
+     * those stay a deliberate one-at-a-time decision via toggleRole().
+     */
+    public function bulkRole(Request $request, string $role): JsonResponse
+    {
+        if (!in_array($role, self::BULK_ROLES, true)) {
+            abort(422, 'This role cannot be changed in bulk.');
+        }
+
+        $validated = $request->validate([
+            'user_ids' => 'required|array|min:1|max:5000',
+            'user_ids.*' => 'required|string|distinct',
+            'grant' => 'required|boolean',
+        ]);
+
+        $roleModel = Role::where('slug', $role)->firstOrFail();
+        $grant = (bool) $validated['grant'];
+
+        // Admins can't edit their own roles one at a time, so they can't in bulk
+        // either. Unknown ids are dropped rather than failing the whole batch.
+        $userIds = User::withoutGlobalScopes()
+            ->whereIn('id', array_map('strval', $validated['user_ids']))
+            ->where('id', '!=', (string) auth()->id())
+            ->pluck('id');
+
+        $changed = 0;
+        DB::transaction(function () use ($roleModel, $userIds, $grant, &$changed) {
+            // Chunked to stay well under SQLite's bound-parameter limit.
+            foreach ($userIds->chunk(500) as $chunk) {
+                $ids = $chunk->values()->all();
+                if ($grant) {
+                    $changed += count($roleModel->users()->syncWithoutDetaching($ids)['attached']);
+                } else {
+                    $changed += $roleModel->users()->detach($ids);
+                }
+            }
+        });
+
+        $users = User::withoutGlobalScopes()
+            ->whereIn('id', $userIds)
+            ->with(['roles', 'clubs'])
+            ->get();
+
+        return response()->json([
+            'changed' => $changed,
+            'skipped' => count($validated['user_ids']) - $userIds->count(),
+            'data' => AdminUserListResource::collection($users)->resolve(),
+        ]);
     }
 
     /**
