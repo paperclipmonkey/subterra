@@ -15,8 +15,9 @@ class GrantDefaultCalloutAccess
      * phone is verified.
      *
      * Controlled by the `features.callout_access_default` flag. This only affects new
-     * accounts at signup/activation — existing users are managed individually via the
-     * admin users page, so callouts can still be turned off per user.
+     * accounts at signup/activation — existing users are managed on the admin users
+     * page, per user or in bulk (e.g. a whole club at once), so callouts can still be
+     * turned off per user.
      */
     public function handle(UserCreated $event): void
     {

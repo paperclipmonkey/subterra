@@ -112,7 +112,7 @@ User::factory()->create()                  // standard authenticated user
 User::factory()->admin()->create()         // platform_admin role
 User::factory()->dataAdmin()->create()     // data_admin role
 User::factory()->dutyOfficer()->create()   // duty_officer role (callouts/shifts)
-User::factory()->withPipAccess()->create() // pip_access role (AI assistant)
+User::factory()->pipAccess()->create()     // pip_access role (AI assistant)
 ```
 
 Roles relevant to API middleware:
@@ -316,7 +316,7 @@ instance (the `postgres` service in `docker-compose.yml`), not just SQLite.
 - The frontend uses **file-based routing** — adding a `.vue` file to `src/pages/` automatically creates a route.
 - API responses follow a consistent `{ data: ... }` envelope for resources.
 - Images are stored in cloud storage (GCS or S3 depending on environment); local dev uses a local disk driver.
-- The Pip AI assistant (`/api/assistant/*`) is a separate feature with its own access control — test with a `withPipAccess()` user.
+- The Pip AI assistant (`/api/assistant/*`) is a separate feature with its own access control — test with a `pipAccess()` user.
 - When adding fields to a `JsonResource`, always update the corresponding JSON schema in `tests/schemas/objects/` — schemas use `additionalProperties: false` and will fail if new fields are not added.
 - Use `import { api } from '@/plugins/api'` (named export) for HTTP calls in the frontend — not the default export.
 - Import shared utilities from `'@/utilities'` (no `.js` extension) — e.g. `import { toFormData, convertFileToBase64 } from '@/utilities'`.

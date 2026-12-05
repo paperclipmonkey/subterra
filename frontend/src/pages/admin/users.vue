@@ -11,12 +11,68 @@
           hide-details
           class="mb-4"
         />
+        <v-row dense class="mb-2">
+          <v-col cols="12" md="6">
+            <v-autocomplete
+              v-model="clubFilter"
+              :items="clubOptions"
+              item-title="name"
+              item-value="slug"
+              label="Club (approved members)"
+              :prepend-inner-icon="mdiAccountGroup"
+              density="comfortable"
+              hide-details
+              clearable
+              data-test="club-filter"
+            />
+          </v-col>
+          <v-col cols="12" md="6">
+            <v-select
+              v-model="accessFilter"
+              :items="accessFilterOptions"
+              label="Feature access"
+              :prepend-inner-icon="mdiFilterVariant"
+              density="comfortable"
+              hide-details
+              clearable
+              data-test="access-filter"
+            />
+          </v-col>
+        </v-row>
+
+        <v-alert
+          v-if="isFiltered"
+          variant="tonal"
+          color="primary"
+          density="compact"
+          class="mb-4"
+          data-test="bulk-bar"
+        >
+          <div class="d-flex flex-wrap align-center ga-2">
+            <span class="mr-auto">
+              <strong>{{ bulkTargets.length }}</strong>
+              {{ bulkTargets.length === 1 ? 'user matches' : 'users match' }} these filters.
+            </span>
+            <v-btn
+              v-for="action in bulkActions"
+              :key="action.key"
+              size="small"
+              :variant="action.grant ? 'flat' : 'outlined'"
+              :color="action.color"
+              :prepend-icon="action.icon"
+              :disabled="!bulkTargets.length"
+              :data-test="`bulk-${action.key}`"
+              @click="openBulkDialog(action)"
+            >
+              {{ action.label }}
+            </v-btn>
+          </div>
+        </v-alert>
+
         <v-data-table
           :headers="headers"
-          :items="users"
+          :items="visibleUsers"
           :loading="loading"
-          :search="appliedSearch"
-          :custom-filter="filterNameOrEmail"
           :items-per-page="50"
           :items-per-page-options="[25, 50, 100, { value: -1, title: 'All' }]"
           :sort-by="[{ key: 'created_at', order: 'desc' }]"
@@ -159,6 +215,44 @@
       </v-card>
     </v-dialog>
 
+    <!-- Bulk feature-access confirmation -->
+    <v-dialog v-model="bulkDialog" max-width="480">
+      <v-card v-if="bulkAction" data-test="bulk-dialog">
+        <v-card-title class="text-headline-small">
+          {{ bulkAction.label }}?
+        </v-card-title>
+        <v-card-text>
+          <p class="mb-2">
+            {{ bulkAction.grant ? 'Grant' : 'Revoke' }} {{ bulkAction.feature }} for the
+            <strong>{{ bulkTargets.length }}</strong>
+            {{ bulkTargets.length === 1 ? 'user' : 'users' }} matching your filters<span v-if="clubFilterName">
+              (members of <strong>{{ clubFilterName }}</strong>)</span>.
+          </p>
+          <p class="text-body-small text-medium-emphasis mb-0">
+            {{ bulkChangeCount }} will change; the rest already
+            {{ bulkAction.grant ? 'have' : 'lack' }} it.
+            <span v-if="bulkTargetsIncludeSelf">Your own account is left unchanged.</span>
+            <span v-if="bulkAction.role === 'callout_access'">
+              Admins and duty officers keep callout access regardless.
+            </span>
+          </p>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" @click="bulkDialog = false">Cancel</v-btn>
+          <v-btn
+            :color="bulkAction.color"
+            variant="flat"
+            :loading="bulkSubmitting"
+            data-test="bulk-confirm"
+            @click="executeBulk"
+          >
+            {{ bulkAction.grant ? 'Grant' : 'Revoke' }}
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
     <!-- Merge Duplicate Account Dialog -->
     <v-dialog v-model="mergeDialog" max-width="640" @update:model-value="onMergeDialogToggle">
       <v-card>
@@ -275,11 +369,13 @@
 <script setup>
 import {
   mdiAccountCheck,
+  mdiAccountGroup,
   mdiAccountRemove,
   mdiAlertOctagram,
   mdiCallMerge,
   mdiDatabaseEdit,
   mdiDelete,
+  mdiFilterVariant,
   mdiKey,
   mdiMagnify,
   mdiPhoneInTalk,
@@ -289,7 +385,7 @@ import {
 } from '@mdi/js'
 
 import moment from 'moment'
-import { ref, watch, onBeforeUnmount, onMounted } from 'vue'
+import { computed, ref, watch, onBeforeUnmount, onMounted } from 'vue'
 import { api } from '@/plugins/api'
 import { useRouter } from 'vue-router'
 import { useAppStore } from '@/stores/app'
@@ -324,13 +420,117 @@ const headers = [
   { title: 'Actions', key: 'actions', sortable: false, align: 'center' },
 ]
 
-// Vuetify's default filter tests every column (including the roles/clubs
-// objects); only name and email are worth searching.
-const filterNameOrEmail = (_value, query, item) => {
+// Only name and email are worth searching (not the roles/clubs objects).
+const matchesSearch = (user, query) => {
   const q = String(query ?? '').trim().toLowerCase()
   if (!q) return true
-  const { name, email } = item.raw
-  return (name ?? '').toLowerCase().includes(q) || (email ?? '').toLowerCase().includes(q)
+  return (user.name ?? '').toLowerCase().includes(q) || (user.email ?? '').toLowerCase().includes(q)
+}
+
+// --- Club & feature-access filters ---
+// Narrowing the table to a club (and/or who does or doesn't have a feature)
+// is what lets an admin switch a feature on for a whole club in one go: the
+// bulk actions apply to exactly the rows these filters leave.
+const clubFilter = ref(null)
+const accessFilter = ref(null)
+
+// Effective access, not just the opt-in role: admins (and, for callouts, duty
+// officers) always have the feature, so they never show as lacking it.
+const hasCalloutAccess = (user) => ['platform_admin', 'duty_officer', 'callout_access'].some(r => hasRole(user, r))
+const hasPipAccess = (user) => ['platform_admin', 'pip_access'].some(r => hasRole(user, r))
+
+const accessFilterOptions = [
+  { title: 'Has callout access', value: 'callout:yes' },
+  { title: 'No callout access', value: 'callout:no' },
+  { title: 'Has Pip access', value: 'pip:yes' },
+  { title: 'No Pip access', value: 'pip:no' },
+]
+
+const matchesAccess = (user) => {
+  if (!accessFilter.value) return true
+  const [feature, want] = accessFilter.value.split(':')
+  const has = feature === 'callout' ? hasCalloutAccess(user) : hasPipAccess(user)
+  return want === 'yes' ? has : !has
+}
+
+const matchesClub = (user) => !clubFilter.value
+  || (user.clubs ?? []).some(c => c.slug === clubFilter.value && c.status === 'approved')
+
+// Every club any listed user belongs to, for the filter dropdown.
+const clubOptions = computed(() => {
+  const bySlug = new Map()
+  for (const user of users.value) {
+    for (const club of user.clubs ?? []) {
+      if (!bySlug.has(club.slug)) bySlug.set(club.slug, { slug: club.slug, name: club.name })
+    }
+  }
+  return [...bySlug.values()].sort((a, b) => a.name.localeCompare(b.name))
+})
+
+const clubFilterName = computed(() => clubOptions.value.find(c => c.slug === clubFilter.value)?.name ?? null)
+
+const visibleUsers = computed(() => users.value.filter(user =>
+  matchesClub(user) && matchesAccess(user) && matchesSearch(user, appliedSearch.value),
+))
+
+const isFiltered = computed(() => Boolean(clubFilter.value || accessFilter.value || appliedSearch.value.trim()))
+
+// --- Bulk feature access ---
+const bulkActions = [
+  { key: 'grant-callout', role: 'callout_access', grant: true, feature: 'callout access', label: 'Grant callout access', color: 'warning', icon: mdiAlertOctagram },
+  { key: 'revoke-callout', role: 'callout_access', grant: false, feature: 'callout access', label: 'Revoke callout access', color: 'warning', icon: mdiAlertOctagram },
+  { key: 'grant-pip', role: 'pip_access', grant: true, feature: 'Pip access', label: 'Grant Pip access', color: 'deep-purple', icon: mdiRobotOutline },
+  { key: 'revoke-pip', role: 'pip_access', grant: false, feature: 'Pip access', label: 'Revoke Pip access', color: 'deep-purple', icon: mdiRobotOutline },
+]
+
+const bulkTargets = visibleUsers
+const bulkDialog = ref(false)
+const bulkAction = ref(null)
+const bulkSubmitting = ref(false)
+
+const bulkTargetsIncludeSelf = computed(() => bulkTargets.value.some(isSelf))
+
+// How many rows the action would actually change (the role itself, ignoring
+// access that admins/duty officers get regardless). Self is never changed.
+const bulkChangeCount = computed(() => {
+  if (!bulkAction.value) return 0
+  const { role, grant } = bulkAction.value
+  return bulkTargets.value.filter(u => !isSelf(u) && hasRole(u, role) !== grant).length
+})
+
+const openBulkDialog = (action) => {
+  bulkAction.value = action
+  bulkDialog.value = true
+}
+
+const executeBulk = async () => {
+  const action = bulkAction.value
+  const ids = bulkTargets.value.filter(u => !isSelf(u)).map(u => u.id)
+  if (!action || !ids.length) {
+    bulkDialog.value = false
+    return
+  }
+
+  bulkSubmitting.value = true
+  try {
+    const response = await api.put(`/api/admin/users/bulk-role/${action.role}`, {
+      user_ids: ids,
+      grant: action.grant,
+    })
+    for (const updated of response.data.data ?? []) {
+      updateUserInList(updated)
+    }
+    const changed = response.data.changed ?? 0
+    notificationStore.showSuccess(
+      `${action.grant ? 'Granted' : 'Revoked'} ${action.feature} for ${changed} ${changed === 1 ? 'user' : 'users'}.`,
+    )
+    bulkDialog.value = false
+  } catch (error) {
+    // The api interceptor already shows the error to the admin.
+    console.error(`Error bulk-updating ${action.role}:`, error)
+  } finally {
+    bulkSubmitting.value = false
+  }
 }
 
 let searchTimer
@@ -560,6 +760,9 @@ onMounted(() => {
   if (currentRoute.query.search) {
     search.value = Array.isArray(currentRoute.query.search) ? currentRoute.query.search[0] : String(currentRoute.query.search)
     appliedSearch.value = search.value
+  }
+  if (currentRoute.query.club) {
+    clubFilter.value = Array.isArray(currentRoute.query.club) ? currentRoute.query.club[0] : String(currentRoute.query.club)
   }
   fetchUsers()
 })

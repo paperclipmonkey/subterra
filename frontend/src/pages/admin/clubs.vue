@@ -34,7 +34,15 @@
           <template #item.description="{ item }">
             <div class="text-truncate" style="max-width: 200px;" :title="item.description">{{ item.description }}</div>
           </template>
-          <!-- Action column removed -->
+          <template #item.access="{ item }">
+            <v-btn icon variant="text" size="small" color="primary" :data-test="`manage-access-${item.slug}`"
+                   @click.stop="manageAccess(item)">
+              <v-icon :icon="mdiAccountKey" />
+              <v-tooltip activator="parent" location="top">
+                Manage feature access (e.g. callouts) for this club's members
+              </v-tooltip>
+            </v-btn>
+          </template>
         </v-data-table>
       </v-col>
     </v-row>
@@ -45,7 +53,7 @@
 </template>
 
 <script setup>
-import { mdiCheckCircle, mdiCloseCircle, mdiMagnify, mdiPlus } from '@mdi/js'
+import { mdiAccountKey, mdiCheckCircle, mdiCloseCircle, mdiMagnify, mdiPlus } from '@mdi/js'
 import { ref, onMounted, computed, watch } from 'vue'
 import { api } from '@/plugins/api'
 import { useRouter } from 'vue-router'
@@ -66,6 +74,7 @@ const headers = [
   { title: 'Location', key: 'location', sortable: true },
   { title: 'Members', key: 'member_count', sortable: true, align: 'center' },
   { title: 'Enabled', key: 'is_active', sortable: true, align: 'center' },
+  { title: 'Access', key: 'access', sortable: false, align: 'center' },
 ]
 
 const fetchClubs = async () => {
@@ -123,6 +132,12 @@ const toggleEnabled = async (club) => {
     club.loadingEnabled = false // Reset loading on error
   }
   // No finally needed if updateClubInList handles the flag on success
+}
+
+// Opens the users page narrowed to this club's approved members, where
+// callout / Pip access can be granted or revoked for all of them at once.
+const manageAccess = (club) => {
+  router.push({ path: '/admin/users', query: { club: club.slug } })
 }
 
 const handleRowClick = (event, { item }) => {
