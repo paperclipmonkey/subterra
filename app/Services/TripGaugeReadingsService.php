@@ -52,6 +52,14 @@ class TripGaugeReadingsService
      */
     public function record(Trip $trip): bool
     {
+        // start_time is optional on a trip. With no time there is nothing to
+        // look up, and any readings kept from an earlier time no longer apply.
+        if ($trip->start_time === null) {
+            $trip->gaugeReadings()->get()->each->delete();
+
+            return true;
+        }
+
         $gauges = $trip->system?->catchment?->gaugeList() ?? [];
         $start = CarbonImmutable::instance($trip->start_time)->utc();
         $end = $trip->end_time ? CarbonImmutable::instance($trip->end_time)->utc() : null;
