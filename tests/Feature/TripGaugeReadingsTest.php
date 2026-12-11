@@ -11,6 +11,7 @@ use App\Models\GaugeStatistic;
 use App\Models\Trip;
 use App\Models\TripGaugeReading;
 use App\Models\User;
+use App\Services\TripGaugeReadingsService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
@@ -101,6 +102,27 @@ class TripGaugeReadingsTest extends TestCase
         $this->assertSame(['time' => '2025-06-01T10:00:00Z', 'value' => 0.42], $river->readings['entry']);
         $this->assertSame(0.4, $river->readings['exit']['value']);
         Http::assertNotSent(fn (Request $r) => str_contains($r->url(), 'flood-monitoring/id/stations/52205/readings'));
+    }
+
+    #[Test]
+    public function a_trip_without_a_start_time_records_nothing_and_drops_old_readings(): void
+    {
+        $this->fakeFloodMonitoring();
+
+        $trip = Trip::factory()->create([
+            'cave_system_id' => $this->gaugedSystem()->id,
+            'start_time' => '2026-03-14 11:00:00',
+            'end_time' => '2026-03-14 15:00:00',
+        ]);
+        $this->assertSame(2, TripGaugeReading::where('trip_id', $trip->id)->count());
+        $requests = count(Http::recorded());
+
+        // Clearing the times re-queues the job, which used to throw a TypeError.
+        $trip->update(['start_time' => null, 'end_time' => null]);
+
+        $this->assertSame(0, TripGaugeReading::where('trip_id', $trip->id)->count());
+        $this->assertCount($requests, Http::recorded());
+        $this->assertTrue(app(TripGaugeReadingsService::class)->record($trip->fresh()));
     }
 
     #[Test]
