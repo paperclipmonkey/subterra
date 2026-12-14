@@ -41,7 +41,7 @@
     "@vitest/coverage-v8": "4.1.12",
     "@vitest/ui": "^4.1.12",
     "@vue/test-utils": "^2.5.1",
-    "eslint": "^10.14.0",
+    "eslint": "^10.17.0",
     "eslint-plugin-vue": "^10.12.0",
     "fake-indexeddb": "6.2.9",
     "globals": "17.15.0",
