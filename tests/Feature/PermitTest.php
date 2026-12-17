@@ -498,6 +498,16 @@ class PermitTest extends TestCase
 
     // --- Season Enforcement ---
 
+    /**
+     * A date in next calendar year, so season tests can pick a month while the
+     * date stays in the future (bookings must be today or later) whenever the
+     * suite runs.
+     */
+    private static function nextYear(string $monthDay): string
+    {
+        return (now()->year + 1).'-'.$monthDay;
+    }
+
     #[\PHPUnit\Framework\Attributes\Test]
     public function cannot_book_outside_permit_season()
     {
@@ -510,7 +520,7 @@ class PermitTest extends TestCase
 
         $response = $this->actingAs($this->regularUser, 'sanctum')
             ->postJson("/api/permits/{$permit->slug}/bookings", [
-                'date' => '2027-01-15', // January — outside season
+                'date' => self::nextYear('01-15'), // January — outside season
                 'participants' => 1,
                 'conditions_accepted' => true,
             ]);
@@ -533,7 +543,7 @@ class PermitTest extends TestCase
 
         $response = $this->actingAs($this->regularUser, 'sanctum')
             ->postJson("/api/permits/{$permit->slug}/bookings", [
-                'date' => '2027-06-15', // June — inside season
+                'date' => self::nextYear('06-15'), // June — inside season
                 'participants' => 1,
                 'conditions_accepted' => true,
             ]);
@@ -558,7 +568,7 @@ class PermitTest extends TestCase
         // December is within Oct–Mar wrap-around season
         $response = $this->actingAs($this->regularUser, 'sanctum')
             ->postJson("/api/permits/{$permit->slug}/bookings", [
-                'date' => '2026-12-15',
+                'date' => self::nextYear('12-15'),
                 'participants' => 1,
                 'conditions_accepted' => true,
             ]);
@@ -578,7 +588,7 @@ class PermitTest extends TestCase
 
         $response = $this->actingAs($this->regularUser, 'sanctum')
             ->postJson("/api/permits/{$permit->slug}/bookings", [
-                'date' => '2027-07-10', // July — outside season
+                'date' => self::nextYear('07-10'), // July — outside season
                 'participants' => 1,
                 'conditions_accepted' => true,
             ]);
@@ -596,7 +606,7 @@ class PermitTest extends TestCase
 
         $response = $this->actingAs($this->regularUser, 'sanctum')
             ->postJson("/api/permits/{$permit->slug}/bookings", [
-                'date' => '2027-07-10',
+                'date' => self::nextYear('07-10'),
                 'participants' => 1,
                 'conditions_accepted' => true,
             ]);
