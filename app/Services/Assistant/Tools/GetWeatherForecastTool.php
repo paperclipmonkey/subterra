@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace App\Services\Assistant\Tools;
 
+use App\Models\Catchment;
 use App\Models\Cave;
+use App\Models\GaugeStatistic;
 use App\Models\User;
 use App\Services\Assistant\AssistantTool;
+use App\Services\OtherGaugeSources;
 use App\Services\RainfallService;
 use App\Services\RiverLevelService;
 use App\Services\WeatherService;
@@ -18,6 +21,7 @@ class GetWeatherForecastTool implements AssistantTool
         private readonly WeatherService $weatherService,
         private readonly RiverLevelService $riverLevelService,
         private readonly RainfallService $rainfallService,
+        private readonly OtherGaugeSources $otherGauges,
     ) {
     }
 
@@ -119,54 +123,47 @@ class GetWeatherForecastTool implements AssistantTool
         $riverGauges = [];
         $rainGauges = [];
 
-        if ($cave->system && $cave->system->catchment && !empty($cave->system->catchment->gauges)) {
-            foreach ($cave->system->catchment->gauges as $gauge) {
-                $type = empty($gauge['type']) ? 'river' : $gauge['type'];
+        foreach ($cave->system?->catchment?->gaugeList() ?? [] as $gauge) {
+            $isEa = $gauge['source'] === Catchment::SOURCE_EA;
 
-                if ($type === 'river' && !empty($gauge['rloi_id'])) {
-                    try {
-                        $reading = $this->riverLevelService->getEnhancedReading((string) $gauge['rloi_id']);
-                        if ($reading) {
-                            // Last 96 readings (24 h at 15-min intervals), chronological order
-                            $rawReadings = array_slice($reading['reading'], 0, 96);
-                            $chronReadings = array_map(
-                                fn ($r) => ['t' => $r['dateTime'], 'v' => (float) $r['value']],
-                                array_reverse($rawReadings)
-                            );
-                            $riverGauges[] = [
-                                'name' => $gauge['name'] ?? 'River gauge',
-                                'state' => $reading['state'],
-                                'trend' => $reading['trend'],
-                                'latest_value' => $reading['latest_value'],
-                                'latest_time' => $reading['latest_time'],
-                                'readings' => $chronReadings,
-                                'typical_range_high' => isset($reading['metadata']['typicalRangeHigh'])
-                                    ? (float) $reading['metadata']['typicalRangeHigh']
-                                    : null,
-                                'typical_range_low' => isset($reading['metadata']['typicalRangeLow'])
-                                    ? (float) $reading['metadata']['typicalRangeLow']
-                                    : null,
-                            ];
-                        }
-                    } catch (\Throwable $e) {
-                        Log::warning('Assistant: river gauge fetch failed', ['gauge' => $gauge, 'error' => $e->getMessage()]);
+            try {
+                if ($gauge['type'] === GaugeStatistic::TYPE_RIVER) {
+                    $reading = $isEa ? $this->riverLevelService->getEnhancedReading($gauge['ref']) : $this->otherGauges->river($gauge);
+                    if ($reading) {
+                        // The last 24 h, oldest first
+                        $since = strtotime($reading['latest_time']) - 86400;
+                        $chronReadings = array_reverse(array_map(
+                            fn ($r) => ['t' => $r['dateTime'], 'v' => (float) $r['value']],
+                            array_filter($reading['reading'], fn ($r) => strtotime($r['dateTime']) > $since)
+                        ));
+                        $hasRange = isset($reading['metadata']['typicalRangeHigh'], $reading['metadata']['typicalRangeLow']);
+                        $riverGauges[] = [
+                            'name' => $gauge['name'],
+                            'source' => $gauge['source'],
+                            // Without a typical range there's nothing to judge a level against.
+                            'state' => $hasRange ? $reading['state'] : null,
+                            'trend' => $reading['trend'],
+                            'latest_value' => $reading['latest_value'],
+                            'latest_time' => $reading['latest_time'],
+                            'readings' => $chronReadings,
+                            'typical_range_high' => $hasRange ? (float) $reading['metadata']['typicalRangeHigh'] : null,
+                            'typical_range_low' => $hasRange ? (float) $reading['metadata']['typicalRangeLow'] : null,
+                        ];
                     }
+
+                    continue;
                 }
 
-                if ($type === 'rain' && !empty($gauge['station_id'])) {
-                    try {
-                        $readings = $this->rainfallService->getReadings((string) $gauge['station_id']);
-                        if ($readings) {
-                            $total24h = array_sum(array_column(array_slice($readings, 0, 96), 'value'));
-                            $rainGauges[] = [
-                                'name' => $gauge['name'] ?? 'Rain gauge',
-                                'readings_24h_mm' => round((float) $total24h, 1),
-                            ];
-                        }
-                    } catch (\Throwable $e) {
-                        Log::warning('Assistant: rain gauge fetch failed', ['gauge' => $gauge, 'error' => $e->getMessage()]);
-                    }
+                $readings = $isEa ? $this->rainfallService->getReadings($gauge['ref']) : $this->otherGauges->rain($gauge)['readings'];
+                if ($readings) {
+                    $rainGauges[] = [
+                        'name' => $gauge['name'],
+                        'source' => $gauge['source'],
+                        'readings_24h_mm' => RainfallService::summarise($readings)['last_24h_mm'],
+                    ];
                 }
+            } catch (\Throwable $e) {
+                Log::warning('Assistant: gauge fetch failed', ['gauge' => $gauge['gauge'], 'error' => $e->getMessage()]);
             }
         }
 

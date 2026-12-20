@@ -157,6 +157,39 @@ class AssistantToolsTest extends TestCase
     }
 
     #[\PHPUnit\Framework\Attributes\Test]
+    public function weather_forecast_tool_reads_gauges_outside_the_environment_agency(): void
+    {
+        \Illuminate\Support\Carbon::setTestNow('2026-12-20 12:00:00');
+        config(['services.pirate_weather.api_key' => 'test-key']);
+        \Illuminate\Support\Facades\Http::fake([
+            'api.thingspeak.com/channels/2574933/fields/1.json*' => \Illuminate\Support\Facades\Http::response(['feeds' => [
+                ['created_at' => '2026-12-19T11:00:00Z', 'field1' => '800'],
+                ['created_at' => '2026-12-20T11:00:00Z', 'field1' => '850'],
+                ['created_at' => '2026-12-20T11:50:00Z', 'field1' => '900'],
+            ]]),
+            'api.thingspeak.com/channels/2574933/fields/2.json*' => \Illuminate\Support\Facades\Http::response(['feeds' => [
+                ['created_at' => '2026-12-18T11:00:00Z', 'field2' => '5.0'],
+                ['created_at' => '2026-12-20T11:00:00Z', 'field2' => '1.5'],
+            ]]),
+            '*' => \Illuminate\Support\Facades\Http::response(['currently' => [], 'daily' => ['data' => []]]),
+        ]);
+        $catchment = \App\Models\Catchment::factory()->create(['gauges' => [
+            ['name' => 'OFD1 Streamway', 'type' => 'river', 'source' => 'thingspeak', 'channel_id' => '2574933', 'field' => 1, 'scale' => 0.001],
+            ['name' => 'SWCC Rain', 'type' => 'rain', 'source' => 'thingspeak', 'channel_id' => '2574933', 'field' => 2],
+        ]]);
+        $cave = Cave::factory()->create(['cave_system_id' => CaveSystem::factory()->create(['catchment_id' => $catchment->id])->id]);
+
+        $result = app(\App\Services\Assistant\Tools\GetWeatherForecastTool::class)->handle(['cave_id' => $cave->id], User::factory()->create());
+
+        $river = $result['river_gauges'][0];
+        $this->assertSame('OFD1 Streamway', $river['name']);
+        $this->assertSame(0.9, $river['latest_value']);
+        $this->assertNull($river['state']);
+        $this->assertSame(['2026-12-20T11:00:00Z', '2026-12-20T11:50:00Z'], array_column($river['readings'], 't'));
+        $this->assertEquals(1.5, $result['rain_gauges'][0]['readings_24h_mm']);
+    }
+
+    #[\PHPUnit\Framework\Attributes\Test]
     public function search_caves_filters_to_curated_only_by_default(): void
     {
         $curatedTag = \App\Models\Tag::firstOrCreate(
