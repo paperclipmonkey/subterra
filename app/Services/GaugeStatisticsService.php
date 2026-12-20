@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Exceptions\NoGaugeHistory;
 use App\Models\GaugeStatistic;
 use App\Services\EnvironmentAgency\EaClient;
 use Carbon\CarbonImmutable;
@@ -98,7 +99,7 @@ class GaugeStatisticsService
 
         $measure = $this->findMeasure($stationRef, 'level-i-900-m-qualified');
         if (!$measure) {
-            throw new RuntimeException("Station {$stationRef} has no 15-minute level history");
+            throw new NoGaugeHistory("Station {$stationRef} has no 15-minute level history");
         }
 
         [$from, $until] = $this->period($years, $until);
@@ -157,7 +158,7 @@ class GaugeStatisticsService
     {
         $measure = $this->findMeasure($stationId, 'rainfall-t-86400-mm-qualified');
         if (!$measure) {
-            throw new RuntimeException("Station {$stationId} has no daily rainfall history");
+            throw new NoGaugeHistory("Station {$stationId} has no daily rainfall history");
         }
 
         [$from, $until] = $this->period($years, $until);

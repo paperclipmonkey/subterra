@@ -16,6 +16,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
@@ -216,6 +217,22 @@ class GaugeStatisticsTest extends TestCase
             ->assertFailed();
 
         $this->assertSame(0, GaugeStatistic::count());
+    }
+
+    #[Test]
+    public function a_gauge_the_archive_does_not_hold_is_a_warning_not_an_error(): void
+    {
+        Exceptions::fake();
+        Http::fake([
+            'environment.data.gov.uk/flood-monitoring/id/stations?RLOIid=9595' => Http::response(['items' => [['stationReference' => '5114']]]),
+            'environment.data.gov.uk/hydrology/*' => Http::response(['items' => []]),
+        ]);
+        Catchment::factory()->create(['gauges' => [['name' => 'Peakshole Water', 'rloi_id' => '9595']]]);
+
+        $this->artisan('gauges:compute-statistics')
+            ->expectsOutputToContain('Station 5114 has no 15-minute level history');
+
+        Exceptions::assertNothingReported();
     }
 
     #[Test]

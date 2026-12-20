@@ -78,13 +78,13 @@
 
         <v-col v-if="weatherData.river_levels && weatherData.river_levels.length > 0" cols="12">
           <!-- River Level Charts (One per gauge) -->
-          <v-card v-for="(gauge, index) in weatherData.river_levels" :key="`river-${gauge.rloi_id}`" class="mb-4 rounded-lg" elevation="1" :data-testid="`river-gauge-${gauge.rloi_id}`">
+          <v-card v-for="(gauge, index) in weatherData.river_levels" :key="`river-${gauge.ref || gauge.rloi_id}`" class="mb-4 rounded-lg" elevation="1" :data-testid="`river-gauge-${gauge.ref || gauge.rloi_id}`">
             <v-card-title class="text-body-large font-weight-bold d-flex justify-space-between align-center flex-wrap ga-2 text-wrap">
               <div>
                 {{ gauge.name }}
                 <span class="text-body-small text-medium-emphasis ml-2">Last 24h</span>
               </div>
-              <v-chip size="small" :color="getStateColor(gauge.state)" label>
+              <v-chip v-if="hasTypicalRange(gauge)" size="small" :color="getStateColor(gauge.state)" label>
                 {{ stateLabel(gauge.state) }}
               </v-chip>
             </v-card-title>
@@ -166,12 +166,12 @@
                 :chart-id="`river-distribution-${index}`"
               />
               <div v-else class="text-body-small text-medium-emphasis">
-                No comparison with this gauge's history yet. It's built weekly from the Environment Agency archive, which doesn't hold every gauge.
+                {{ noComparisonText(gauge) }}
               </div>
             </v-card-text>
             <v-card-actions>
-              <v-btn block variant="tonal" :href="`https://check-for-flooding.service.gov.uk/station/${gauge.rloi_id}`" target="_blank" :prepend-icon="mdiOpenInNew">
-                View Official Gauge Data
+              <v-btn block variant="tonal" :href="gauge.source_url || `https://check-for-flooding.service.gov.uk/station/${gauge.rloi_id}`" target="_blank" :prepend-icon="mdiOpenInNew">
+                {{ gaugeLinkText(gauge) }}
               </v-btn>
             </v-card-actions>
           </v-card>
@@ -187,16 +187,16 @@
             :data-testid="`pending-gauge-${gauge.ref}`"
           >
             <v-card-title class="text-body-large font-weight-bold">{{ gauge.name }}</v-card-title>
-            <v-card-subtitle>{{ gauge.type === 'river' ? 'River level' : 'Rainfall' }} &middot; Environment Agency</v-card-subtitle>
+            <v-card-subtitle>{{ gauge.type === 'river' ? 'River level' : 'Rainfall' }} &middot; {{ sourceName(gauge.source) }}</v-card-subtitle>
             <v-card-text>
               <template v-if="gaugeRetriesLeft > 0">
                 <v-progress-linear indeterminate height="2" class="mb-2" />
                 <span class="text-body-small text-medium-emphasis">
-                  The Environment Agency is still preparing this gauge's readings. They'll appear here in a moment.
+                  {{ sourceSubject(gauge.source) }} is still preparing this gauge's readings. They'll appear here in a moment.
                 </span>
               </template>
               <span v-else class="text-body-small text-medium-emphasis">
-                The Environment Agency hasn't sent this gauge's readings yet. Try again in a few minutes.
+                {{ sourceSubject(gauge.source) }} hasn't sent this gauge's readings yet. Try again in a few minutes.
               </span>
             </v-card-text>
           </v-card>
@@ -279,12 +279,12 @@
                 </template>
               </GaugeDistribution>
               <div v-else class="text-body-small text-medium-emphasis">
-                No comparison with this gauge's history yet. It's built weekly from the Environment Agency archive, which doesn't hold every gauge.
+                {{ noComparisonText(gauge) }}
               </div>
             </v-card-text>
             <v-card-actions>
-              <v-btn block variant="tonal" :href="`https://check-for-flooding.service.gov.uk/rainfall-station/${gauge.station_id}`" target="_blank" :prepend-icon="mdiOpenInNew">
-                View Official Gauge Data
+              <v-btn block variant="tonal" :href="gauge.source_url || `https://check-for-flooding.service.gov.uk/rainfall-station/${gauge.station_id}`" target="_blank" :prepend-icon="mdiOpenInNew">
+                {{ gaugeLinkText(gauge) }}
               </v-btn>
             </v-card-actions>
           </v-card>
@@ -358,6 +358,16 @@ const GAUGE_RETRIES = 3
 const gaugeRetriesLeft = ref(GAUGE_RETRIES)
 let gaugeRetryTimer = null
 const pendingGauges = computed(() => weatherData.value?.pending_gauges || [])
+
+// EA gauges carry no source; Welsh river gauges come from NRW, cave sensors from ThingSpeak.
+const SOURCE_NAMES = { nrw: 'Natural Resources Wales', thingspeak: 'ThingSpeak' }
+const sourceName = source => SOURCE_NAMES[source] || 'Environment Agency'
+const sourceSubject = source => SOURCE_NAMES[source] || 'The Environment Agency'
+const gaugeLinkText = gauge => gauge.source === 'thingspeak' ? 'View Sensor Data' : 'View Official Gauge Data'
+const noComparisonText = gauge => !gauge.source || gauge.source === 'ea'
+  ? "No comparison with this gauge's history yet. It's built weekly from the Environment Agency archive, which doesn't hold every gauge."
+  : "No comparison with this gauge's history: there's no archive of its readings to build one from."
+
 
 // Draws a dashed vertical line at the current time, lightly shades the
 // forecast region to its right, and labels it "Now".
