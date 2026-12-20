@@ -84,7 +84,7 @@
                 {{ gauge.name }}
                 <span class="text-body-small text-medium-emphasis ml-2">Last 24h</span>
               </div>
-              <v-chip size="small" :color="getStateColor(gauge.state)" label>
+              <v-chip v-if="hasTypicalRange(gauge)" size="small" :color="getStateColor(gauge.state)" label>
                 {{ stateLabel(gauge.state) }}
               </v-chip>
             </v-card-title>

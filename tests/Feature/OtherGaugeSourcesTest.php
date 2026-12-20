@@ -67,6 +67,8 @@ class OtherGaugeSourcesTest extends TestCase
         $this->assertEquals(1.5, $rain['totals']['last_24h_mm']);
 
         Http::assertNotSent(fn (Request $r) => str_contains($r->url(), 'environment.data.gov.uk'));
+        // Far enough back that a half-hourly gauge still covers the whole week.
+        Http::assertSent(fn (Request $r) => str_contains($r->url(), 'fields/2.json') && $r->data()['start'] <= '2026-12-13 11:30:00');
     }
 
     #[Test]

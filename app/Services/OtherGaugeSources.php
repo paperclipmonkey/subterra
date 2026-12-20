@@ -36,9 +36,12 @@ class OtherGaugeSources
     /** As for EA gauges: gauges:warm refreshes every 15 minutes. */
     private const READINGS_FRESH = 2 * 3600;
 
-    /** A river chart shows a day; rain totals need a week. */
+    /**
+     * A river chart shows a day; rain totals need a week, and a little more,
+     * since a gauge logging half-hourly may have nothing right at its start.
+     */
     private const RIVER_WINDOW = 86400;
-    private const RAIN_WINDOW = 7 * 86400;
+    private const RAIN_WINDOW = 7 * 86400 + 2 * 3600;
 
     /** ThingSpeak's most results per request. */
     private const THINGSPEAK_MAX = 8000;

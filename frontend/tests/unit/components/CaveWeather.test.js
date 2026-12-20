@@ -121,4 +121,16 @@ describe('CaveWeather pending gauges', () => {
 
     expect(forecastCalls()).toBe(1)
   })
+
+  it('claims a typical range only for a gauge that has one', async () => {
+    const sensor = { ...riverGauge, name: 'OFD1 Streamway', ref: 'thingspeak:2574933:1', source: 'thingspeak', source_url: 'https://thingspeak.com/channels/2574933', metadata: [] }
+    const ranged = { ...riverGauge, metadata: { typicalRangeLow: 0.1, typicalRangeHigh: 0.9 } }
+    routes([forecast({ river_levels: [sensor, ranged] })])
+
+    const wrapper = mountWeather()
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="river-gauge-thingspeak:2574933:1"]').text()).not.toContain('typical range')
+    expect(wrapper.find('[data-testid="river-gauge-3059"]').text()).toContain('Within typical range')
+  })
 })
