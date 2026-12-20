@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Models\Catchment;
 use App\Models\GaugeStatistic;
 use App\Models\Trip;
 use App\Models\TripGaugeReading;
 use App\Services\GaugeStatisticsService;
+use App\Services\OtherGaugeSources;
 use App\Services\RainfallService;
 use App\Services\RiverLevelService;
 use Illuminate\Http\JsonResponse;
@@ -22,6 +24,7 @@ class TripConditionsController extends Controller
         private readonly GaugeStatisticsService $statistics,
         private readonly RiverLevelService $rivers,
         private readonly RainfallService $rain,
+        private readonly OtherGaugeSources $others,
     ) {
     }
 
@@ -48,7 +51,12 @@ class TripConditionsController extends Controller
     {
         $readings = $reading->readings;
         $statistic = $this->statistics->find(GaugeStatistic::TYPE_RIVER, $reading->gauge_ref);
-        $now = $this->rivers->getEnhancedReading($reading->gauge_ref);
+        $gauge = $this->gauge($trip, $reading);
+        $now = match (true) {
+            $gauge !== null => $this->others->river($gauge),
+            self::isEaRef($reading->gauge_ref) => $this->rivers->getEnhancedReading($reading->gauge_ref),
+            default => null,
+        };
 
         return [
             ...$this->base($reading),
@@ -68,7 +76,12 @@ class TripConditionsController extends Controller
     {
         $readings = $reading->readings;
         $statistic = $this->statistics->find(GaugeStatistic::TYPE_RAIN, $reading->gauge_ref);
-        $now = $this->rain->getReadings($reading->gauge_ref);
+        $gauge = $this->gauge($trip, $reading);
+        $now = match (true) {
+            $gauge !== null => $this->others->rain($gauge)['readings'],
+            self::isEaRef($reading->gauge_ref) => $this->rain->getReadings($reading->gauge_ref),
+            default => null,
+        };
         $totals = $now ? RainfallService::summarise($now) : null;
 
         return [
@@ -84,6 +97,20 @@ class TripConditionsController extends Controller
                 'time' => $totals['latest_time'],
             ] : null,
         ];
+    }
+
+    /** The reading's gauge, if it is one of the catchment's non-EA gauges. */
+    private function gauge(Trip $trip, TripGaugeReading $reading): ?array
+    {
+        $gauge = $trip->system?->catchment?->gaugeList()["{$reading->gauge_type}:{$reading->gauge_ref}"] ?? null;
+
+        return $gauge && $gauge['source'] !== Catchment::SOURCE_EA ? $gauge : null;
+    }
+
+    /** EA refs are bare RLOI or station IDs; other sources' are prefixed ("nrw:152"). */
+    private static function isEaRef(string $ref): bool
+    {
+        return !str_contains($ref, ':');
     }
 
     private function base(TripGaugeReading $reading): array

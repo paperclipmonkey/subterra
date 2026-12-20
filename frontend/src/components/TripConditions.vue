@@ -14,7 +14,7 @@
     </v-card-text>
 
     <v-card-text v-else class="pt-0">
-      <div class="text-body-small text-medium-emphasis mb-3">Environment Agency gauges for this cave's catchment</div>
+      <div class="text-body-small text-medium-emphasis mb-3">Gauges for this cave's catchment</div>
 
       <template v-for="g in gauges" :key="`${g.type}${g.ref}`">
         <div v-if="g.type === 'river'" class="border rounded-lg pa-3 mb-3" data-testid="trip-conditions-river">

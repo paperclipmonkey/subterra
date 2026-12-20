@@ -299,7 +299,7 @@ class CaveWeatherTest extends TestCase
         $first = $this->getJson("/api/caves/{$cave->slug}/weather/forecast");
         $first->assertStatus(200);
         $this->assertCount(0, $first->json('data.river_levels'));
-        $this->assertSame([['type' => 'river', 'name' => 'Wookey', 'ref' => '3059']], $first->json('data.pending_gauges'));
+        $this->assertSame([['type' => 'river', 'name' => 'Wookey', 'ref' => '3059', 'source' => 'ea']], $first->json('data.pending_gauges'));
 
         $second = $this->getJson("/api/caves/{$cave->slug}/weather/forecast");
         $second->assertStatus(200);

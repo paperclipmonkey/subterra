@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Models\Catchment;
 use App\Models\GaugeStatistic;
 use App\Models\Trip;
 use App\Models\TripGaugeReading;
@@ -23,8 +24,9 @@ use Throwable;
  *  - rain: before_24h, before_7d and during (mm totals, null where the
  *    gauge's readings don't cover the period).
  *
- * Readings come from the flood-monitoring API, which only holds about the
- * last four weeks, and otherwise from the Hydrology archive.
+ * EA readings come from the flood-monitoring API, which only holds about the
+ * last four weeks, and otherwise from the Hydrology archive; other gauges'
+ * from OtherGaugeSources.
  */
 class TripGaugeReadingsService
 {
@@ -42,6 +44,7 @@ class TripGaugeReadingsService
         private readonly RiverLevelService $rivers,
         private readonly GaugeStatisticsService $statistics,
         private readonly EaClient $ea,
+        private readonly OtherGaugeSources $others,
     ) {
     }
 
@@ -70,11 +73,12 @@ class TripGaugeReadingsService
         $kept = [];
         $complete = true;
 
-        foreach ($gauges as $key => ['type' => $type, 'ref' => $ref, 'name' => $name]) {
+        foreach ($gauges as $key => $gauge) {
+            ['type' => $type, 'ref' => $ref, 'name' => $name] = $gauge;
             try {
                 $readings = $type === GaugeStatistic::TYPE_RIVER
-                    ? $this->river($ref, $start, $end)
-                    : $this->rain($ref, $start, $end);
+                    ? $this->river($gauge, $start, $end)
+                    : $this->rain($gauge, $start, $end);
             } catch (Throwable $e) {
                 report($e);
                 $readings = null;
@@ -101,10 +105,10 @@ class TripGaugeReadingsService
         return $complete;
     }
 
-    private function river(string $rloiId, CarbonImmutable $start, ?CarbonImmutable $end): ?array
+    private function river(array $gauge, CarbonImmutable $start, ?CarbonImmutable $end): ?array
     {
         $exitAt = $end ?? $start;
-        $series = $this->series(GaugeStatistic::TYPE_RIVER, $rloiId, $start->subSeconds(self::RIVER_MARGIN), $exitAt->addSeconds(self::RIVER_MARGIN));
+        $series = $this->series($gauge, $start->subSeconds(self::RIVER_MARGIN), $exitAt->addSeconds(self::RIVER_MARGIN));
 
         $entry = self::nearest($series, $start->timestamp);
         if ($entry === null) {
@@ -134,11 +138,11 @@ class TripGaugeReadingsService
         ];
     }
 
-    private function rain(string $stationId, CarbonImmutable $start, ?CarbonImmutable $end): ?array
+    private function rain(array $gauge, CarbonImmutable $start, ?CarbonImmutable $end): ?array
     {
         $at = $start->timestamp;
         $exitAt = ($end ?? $start)->timestamp;
-        $series = $this->series(GaugeStatistic::TYPE_RAIN, $stationId, $start->subDays(7), $end ?? $start);
+        $series = $this->series($gauge, $start->subDays(7), $end ?? $start);
         if (!$series) {
             return null;
         }
@@ -149,7 +153,7 @@ class TripGaugeReadingsService
             return null;
         }
 
-        // Each reading is the total for the 15 minutes up to its time.
+        // Each reading is the total for the interval (15 minutes, at the EA) up to its time.
         $total = fn (int $from, int $to) => round(array_sum(array_map(
             fn ($p) => $p[1],
             array_filter($series, fn ($p) => $p[0] > $from && $p[0] <= $to)
@@ -163,12 +167,17 @@ class TripGaugeReadingsService
     }
 
     /**
-     * 15-minute readings in [from, until], oldest first.
+     * Readings in [from, until], oldest first.
      *
      * @return list<array{0: int, 1: float}> [timestamp, value]
      */
-    private function series(string $type, string $ref, CarbonImmutable $from, CarbonImmutable $until): array
+    private function series(array $gauge, CarbonImmutable $from, CarbonImmutable $until): array
     {
+        if ($gauge['source'] !== Catchment::SOURCE_EA) {
+            return $this->others->series($gauge, $from, $until);
+        }
+
+        ['type' => $type, 'ref' => $ref] = $gauge;
         $stationRef = $type === GaugeStatistic::TYPE_RIVER ? $this->rivers->resolveStationReference($ref, EaClient::PATIENT) : $ref;
         if (!$stationRef) {
             return [];

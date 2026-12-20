@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Models\Catchment;
 use App\Models\Cave;
 use App\Models\GaugeStatistic;
 use App\Policies\CavePolicy;
 use App\Services\GaugeStatisticsService;
+use App\Services\OtherGaugeSources;
 use App\Services\RainfallService;
 use App\Services\RiverLevelService;
 use App\Services\WeatherService;
@@ -21,7 +23,8 @@ class CaveWeatherController extends Controller
         private readonly WeatherService $weatherService,
         private readonly RiverLevelService $riverLevelService,
         private readonly RainfallService $rainfallService,
-        private readonly GaugeStatisticsService $gaugeStatistics
+        private readonly GaugeStatisticsService $gaugeStatistics,
+        private readonly OtherGaugeSources $otherGauges,
     ) {
     }
 
@@ -58,56 +61,61 @@ class CaveWeatherController extends Controller
         $pendingGauges = [];
         $cave->load('system.catchment');
 
-        if ($cave->system && $cave->system->catchment && !empty($cave->system->catchment->gauges)) {
-            foreach ($cave->system->catchment->gauges as $gauge) {
-                // River Gauges
-                if (empty($gauge['type']) || $gauge['type'] === 'river') {
-                    if (!empty($gauge['rloi_id'])) {
-                        $enhancedData = $this->riverLevelService->getEnhancedReading($gauge['rloi_id']);
-                        if ($enhancedData) {
-                            $riverLevels[] = [
-                                'name' => $gauge['name'],
-                                'rloi_id' => $gauge['rloi_id'],
-                                'type' => 'river',
-                                'reading' => $enhancedData['reading'],
-                                'latest_value' => $enhancedData['latest_value'],
-                                'latest_time' => $enhancedData['latest_time'],
-                                'trend' => $enhancedData['trend'],
-                                'trend_change' => $enhancedData['trend_change'] ?? null,
-                                'trend_minutes' => $enhancedData['trend_minutes'] ?? null,
-                                'state' => $enhancedData['state'],
-                                'metadata' => $enhancedData['metadata'],
-                                'statistics' => $this->riverStatistics(
-                                    (string) $gauge['rloi_id'],
-                                    (float) $enhancedData['latest_value'],
-                                    $enhancedData['latest_time']
-                                ),
-                            ];
-                        } elseif ($this->riverLevelService->isWarming((string) $gauge['rloi_id'])) {
-                            $pendingGauges[] = ['type' => 'river', 'name' => $gauge['name'], 'ref' => (string) $gauge['rloi_id']];
-                        }
-                    }
-                }
-                // Rain Gauges
-                elseif ($gauge['type'] === 'rain' && !empty($gauge['station_id'])) {
-                    ['readings' => $readings, 'metadata' => $metadata] = $this->rainfallService->getStationData($gauge['station_id']);
+        foreach ($cave->system?->catchment?->gaugeList() ?? [] as $gauge) {
+            $config = $gauge['gauge'];
+            $isEa = $gauge['source'] === Catchment::SOURCE_EA;
+            $source = ['ref' => $gauge['ref'], 'source' => $gauge['source'], 'source_url' => OtherGaugeSources::pageUrl($config)];
 
-                    if ($readings) {
-                        $totals = RainfallService::summarise($readings);
-                        $rainGauges[] = [
-                            'name' => $gauge['name'],
-                            'station_id' => $gauge['station_id'],
-                            'type' => 'rain',
-                            // The chart shows the last day; the week only feeds the totals.
-                            'readings' => RainfallService::lastDay($readings),
-                            'metadata' => $metadata,
-                            'totals' => $totals,
-                            'statistics' => $this->rainStatistics((string) $gauge['station_id'], $totals),
-                        ];
-                    } elseif ($this->rainfallService->isWarming((string) $gauge['station_id'])) {
-                        $pendingGauges[] = ['type' => 'rain', 'name' => $gauge['name'], 'ref' => (string) $gauge['station_id']];
-                    }
+            if ($gauge['type'] === GaugeStatistic::TYPE_RIVER) {
+                $enhancedData = $isEa
+                    ? $this->riverLevelService->getEnhancedReading($gauge['ref'])
+                    : $this->otherGauges->river($gauge);
+                if ($enhancedData) {
+                    $riverLevels[] = [
+                        'name' => $gauge['name'],
+                        'rloi_id' => $isEa ? $gauge['ref'] : null,
+                        'type' => 'river',
+                        ...$source,
+                        'reading' => $enhancedData['reading'],
+                        'latest_value' => $enhancedData['latest_value'],
+                        'latest_time' => $enhancedData['latest_time'],
+                        'trend' => $enhancedData['trend'],
+                        'trend_change' => $enhancedData['trend_change'] ?? null,
+                        'trend_minutes' => $enhancedData['trend_minutes'] ?? null,
+                        'state' => $enhancedData['state'],
+                        'metadata' => $enhancedData['metadata'],
+                        'statistics' => $isEa ? $this->riverStatistics(
+                            $gauge['ref'],
+                            (float) $enhancedData['latest_value'],
+                            $enhancedData['latest_time']
+                        ) : null,
+                    ];
+                } elseif ($isEa ? $this->riverLevelService->isWarming($gauge['ref']) : $this->otherGauges->isWarming($gauge)) {
+                    $pendingGauges[] = ['type' => 'river', 'name' => $gauge['name'], 'ref' => $gauge['ref'], 'source' => $gauge['source']];
                 }
+
+                continue;
+            }
+
+            ['readings' => $readings, 'metadata' => $metadata] = $isEa
+                ? $this->rainfallService->getStationData($gauge['ref'])
+                : $this->otherGauges->rain($gauge);
+
+            if ($readings) {
+                $totals = RainfallService::summarise($readings);
+                $rainGauges[] = [
+                    'name' => $gauge['name'],
+                    'station_id' => $gauge['ref'],
+                    'type' => 'rain',
+                    ...$source,
+                    // The chart shows the last day; the week only feeds the totals.
+                    'readings' => RainfallService::lastDay($readings),
+                    'metadata' => $metadata,
+                    'totals' => $totals,
+                    'statistics' => $isEa ? $this->rainStatistics($gauge['ref'], $totals) : null,
+                ];
+            } elseif ($isEa ? $this->rainfallService->isWarming($gauge['ref']) : $this->otherGauges->isWarming($gauge)) {
+                $pendingGauges[] = ['type' => 'rain', 'name' => $gauge['name'], 'ref' => $gauge['ref'], 'source' => $gauge['source']];
             }
         }
 

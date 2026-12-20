@@ -90,23 +90,43 @@
                     class="mr-2"
                     style="max-width: 120px;"
                   />
-                  <v-text-field
-                    v-if="!gauge.type || gauge.type === 'river'"
-                    v-model="gauge.rloi_id"
-                    label="RLOI ID"
+                  <v-select
+                    v-model="gauge.source"
+                    :items="gaugeSources"
+                    label="Source"
                     density="compact"
                     hide-details
                     class="mr-2"
-                    type="number"
+                    style="max-width: 170px;"
                   />
-                  <v-text-field
-                    v-if="gauge.type === 'rain'"
-                    v-model="gauge.station_id"
-                    label="Station ID"
-                    density="compact"
-                    hide-details
-                    class="mr-2"
-                  />
+                  <template v-if="gauge.source === 'nrw'">
+                    <v-text-field v-model="gauge.station_id" label="NRW Station" density="compact" hide-details class="mr-2" />
+                    <v-text-field v-model="gauge.parameter_id" label="Parameter ID" density="compact" hide-details class="mr-2" />
+                  </template>
+                  <template v-else-if="gauge.source === 'thingspeak'">
+                    <v-text-field v-model="gauge.channel_id" label="Channel" density="compact" hide-details class="mr-2" />
+                    <v-text-field v-model.number="gauge.field" label="Field" type="number" density="compact" hide-details class="mr-2" style="max-width: 80px;" />
+                    <v-text-field v-model.number="gauge.scale" label="Scale" type="number" density="compact" hide-details class="mr-2" style="max-width: 90px;" />
+                  </template>
+                  <template v-else>
+                    <v-text-field
+                      v-if="!gauge.type || gauge.type === 'river'"
+                      v-model="gauge.rloi_id"
+                      label="RLOI ID"
+                      density="compact"
+                      hide-details
+                      class="mr-2"
+                      type="number"
+                    />
+                    <v-text-field
+                      v-if="gauge.type === 'rain'"
+                      v-model="gauge.station_id"
+                      label="Station ID"
+                      density="compact"
+                      hide-details
+                      class="mr-2"
+                    />
+                  </template>
                   <v-btn :icon="mdiDelete" size="small" variant="text" color="error" @click="removeGauge(index)" />
                 </div>
                 <div v-if="!editedItem.gauges || editedItem.gauges.length === 0" class="text-body-small text-grey font-italic">
@@ -265,6 +285,13 @@ const save = async () => {
     showSnackbar(message, 'error')
   }
 }
+
+// EA gauges are stored without a source; NRW and ThingSpeak ones name theirs.
+const gaugeSources = [
+  { title: 'Environment Agency', value: null },
+  { title: 'NRW (Wales)', value: 'nrw' },
+  { title: 'ThingSpeak sensor', value: 'thingspeak' },
+]
 
 const addGauge = () => {
   editedItem.value.gauges.push({ name: '', rloi_id: '', type: 'river' })

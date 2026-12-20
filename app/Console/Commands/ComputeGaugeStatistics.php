@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Exceptions\NoGaugeHistory;
 use App\Models\Catchment;
 use App\Models\GaugeStatistic;
 use App\Services\GaugeStatisticsService;
@@ -37,7 +38,8 @@ class ComputeGaugeStatistics extends Command
             return self::FAILURE;
         }
 
-        $gauges = Catchment::allGauges();
+        // Only the Environment Agency has an archive to build them from.
+        $gauges = array_filter(Catchment::allGauges(), fn ($g) => $g['source'] === Catchment::SOURCE_EA);
         if ($only = $this->option('gauge')) {
             $gauges = array_filter($gauges, fn ($g) => $g['ref'] === (string) $only);
         }
@@ -57,6 +59,11 @@ class ComputeGaugeStatistics extends Command
                 $statistic = $type === GaugeStatistic::TYPE_RIVER
                     ? $service->computeRiver($ref, $years)
                     : $service->computeRain($ref, $years);
+            } catch (NoGaugeHistory $e) {
+                $this->warn("{$name} ({$type} {$ref}): {$e->getMessage()}");
+                ++$failed;
+
+                continue;
             } catch (Throwable $e) {
                 report($e);
                 $this->warn("{$name} ({$type} {$ref}): {$e->getMessage()}");

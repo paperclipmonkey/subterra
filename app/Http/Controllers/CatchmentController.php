@@ -30,10 +30,7 @@ class CatchmentController extends Controller
             'name' => 'required|string|max:255',
             'reference_id' => 'required|string|unique:catchments,reference_id',
             'gauges' => 'nullable|array',
-            'gauges.*.type' => 'nullable|string|in:river,rain',
-            'gauges.*.rloi_id' => 'required_without:gauges.*.station_id|nullable|string',
-            'gauges.*.station_id' => 'required_without:gauges.*.rloi_id|nullable|string',
-            'gauges.*.name' => 'required|string',
+            ...self::gaugeRules(),
         ]);
 
         $catchment = Catchment::create($validated);
@@ -49,10 +46,7 @@ class CatchmentController extends Controller
             'name' => 'required|string|max:255',
             'reference_id' => 'required|string|unique:catchments,reference_id,'.$catchment->id,
             'gauges' => 'nullable|array',
-            'gauges.*.type' => 'nullable|string|in:river,rain',
-            'gauges.*.rloi_id' => 'required_without:gauges.*.station_id|nullable|string',
-            'gauges.*.station_id' => 'required_without:gauges.*.rloi_id|nullable|string',
-            'gauges.*.name' => 'required|string',
+            ...self::gaugeRules(),
         ]);
 
         $catchment->update($validated);
@@ -73,5 +67,24 @@ class CatchmentController extends Controller
         $catchment->delete();
 
         return response()->json(null, 204);
+    }
+
+    /**
+     * An EA gauge needs its RLOI ID (river) or station ID (rain); an NRW one its
+     * river-level parameter and station; a ThingSpeak one its channel and field.
+     */
+    private static function gaugeRules(): array
+    {
+        return [
+            'gauges.*.name' => 'required|string',
+            'gauges.*.type' => 'nullable|string|in:river,rain',
+            'gauges.*.source' => 'nullable|string|in:ea,nrw,thingspeak',
+            'gauges.*.rloi_id' => 'exclude_if:gauges.*.source,nrw,thingspeak|required_without:gauges.*.station_id|nullable|string',
+            'gauges.*.station_id' => 'exclude_if:gauges.*.source,thingspeak|required_if:gauges.*.source,nrw|required_without:gauges.*.rloi_id|nullable|string',
+            'gauges.*.parameter_id' => 'exclude_unless:gauges.*.source,nrw|required|string',
+            'gauges.*.channel_id' => 'exclude_unless:gauges.*.source,thingspeak|required|string',
+            'gauges.*.field' => 'exclude_unless:gauges.*.source,thingspeak|required|integer|between:1,8',
+            'gauges.*.scale' => 'exclude_unless:gauges.*.source,thingspeak|nullable|numeric|gt:0',
+        ];
     }
 }
