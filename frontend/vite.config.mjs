@@ -185,6 +185,9 @@ export default defineConfig(({ mode }) => {
         '.vue',
       ],
     },
+    // The optimizer can't bundle the worker's ?url import (src/utilities/maplibre.js);
+    // maplibre-gl ships ESM, so serve it as is.
+    optimizeDeps: { exclude: ['maplibre-gl'] },
     server: {
       port: 3000,
       proxy: {
