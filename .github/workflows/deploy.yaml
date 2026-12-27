@@ -5,6 +5,13 @@ on:
       - main
 permissions:
   contents: read
+# One deploy run at a time, start to finish. Limiting only the deploy jobs let
+# a newer commit whose image built faster go out first, and the older run then
+# rolled production back over it. If several runs queue up, only the newest
+# waiting one is kept.
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
 jobs:
   tests:
     uses: ./.github/workflows/_test.yaml
