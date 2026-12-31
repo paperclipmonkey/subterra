@@ -167,8 +167,9 @@ describe('MarkdownRenderer', () => {
     })
 
     // Milkdown saves an empty paragraph as a `<br />` line; with raw HTML
-    // disabled it used to render as the literal text "<br />" in trip reports.
-    it.each(['<br />', '<br>', '<br/>', '<BR >'])('renders a Milkdown empty line (%s) as a line break, not text', async (line) => {
+    // disabled it used to render as the literal text "<br />" in trip reports, then
+    // as a whole blank paragraph on top of the normal paragraph spacing.
+    it.each(['<br />', '<br>', '<br/>', '<BR >'])('drops a Milkdown empty line (%s) between paragraphs', async (line) => {
         const MarkdownIt = (await import('markdown-it')).default
         const wrapper = mount(MarkdownRenderer, { props: { source: 'x' } })
         const plugins = wrapper.findComponent({ name: 'VueMarkdown' }).props('plugins')
@@ -177,7 +178,19 @@ describe('MarkdownRenderer', () => {
         plugins.forEach(plugin => md.use(plugin))
         const html = md.render(`Before\n\n${line}\n\nAfter`)
 
-        expect(html).toBe('<p>Before</p>\n<p><br>\n</p>\n<p>After</p>\n')
+        expect(html).toBe('<p>Before</p>\n<p>After</p>\n')
+    })
+
+    it('renders a <br> alone in a table cell as a line break', async () => {
+        const MarkdownIt = (await import('markdown-it')).default
+        const wrapper = mount(MarkdownRenderer, { props: { source: 'x' } })
+        const plugins = wrapper.findComponent({ name: 'VueMarkdown' }).props('plugins')
+
+        const md = new MarkdownIt()
+        plugins.forEach(plugin => md.use(plugin))
+        const html = md.render('| A | B |\n| - | - |\n| <br /> | text |')
+
+        expect(html).toContain('<td><br>')
         expect(html).not.toContain('&lt;')
     })
 

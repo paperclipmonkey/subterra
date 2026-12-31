@@ -48,7 +48,7 @@
         </div>
 
         <div v-if="trip.description" class="text-body-medium mb-3 text-grey-darken-1 line-clamp-2">
-          {{ trip.description }}
+          {{ withoutEmptyLines(trip.description) }}
         </div>
         <div v-else-if="isMarkedAsDoneCTA" class="text-body-medium mb-3 text-primary font-weight-medium d-flex align-center">
           <v-icon size="small" start :icon="mdiPlus" class="mr-1" />
@@ -89,6 +89,7 @@ import { mdiAccountCircleOutline, mdiCalendar, mdiClockOutline, mdiImageOutline,
 import moment from 'moment'
 import { computed } from 'vue'
 import { useAppStore } from '@/stores/app'
+import { withoutEmptyLines } from '@/utilities/markdown'
 
 const props = defineProps({
   trip: {

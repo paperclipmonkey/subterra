@@ -29,6 +29,8 @@
 </template>
 
 <script>
+import { EMPTY_LINE } from '@/utilities/markdown'
+
 let mermaidInstance = null
 
 const initMermaid = async () => {
@@ -105,18 +107,29 @@ function geojsonPlugin(md) {
  * Milkdown (our editor) saves an empty paragraph as a line holding only
  * `<br />`, and reads `<br>`, `<br/>` and `<br >` back the same way. Raw HTML
  * is disabled here, so without this that line would render as literal text.
- * Render it as a line break in its own paragraph instead, the blank line the
- * author left in the editor, without enabling HTML.
+ *
+ * Paragraphs already have space between them, so an empty one is dropped:
+ * authors press Enter twice between paragraphs out of habit, and rendering the
+ * blank line as well left a gap over three times the normal size. MilkdownEditor
+ * collapses empty paragraphs to match. Elsewhere (e.g. a table cell) the <br>
+ * becomes a line break, without enabling HTML.
  */
-const EMPTY_LINE = /^<br\s*\/?>$/i
-
 function emptyLinePlugin(md) {
     md.core.ruler.push('milkdown_empty_line', (state) => {
-        for (const token of state.tokens) {
+        const tokens = []
+        for (let i = 0; i < state.tokens.length; i++) {
+            const token = state.tokens[i]
             if (token.type === 'inline' && EMPTY_LINE.test(token.content.trim())) {
+                if (tokens.at(-1)?.type === 'paragraph_open') {
+                    tokens.pop()
+                    i++ // skip the matching paragraph_close
+                    continue
+                }
                 token.children = [new state.Token('hardbreak', 'br', 0)]
             }
+            tokens.push(token)
         }
+        state.tokens = tokens
     })
 }
 
@@ -493,6 +506,8 @@ watch(() => [props.source, props.streaming], () => {
 .markdown-renderer {
   font-family: 'Roboto', sans-serif;
   line-height: 1.75;
+  /* Don't inherit the wide tracking of Vuetify's text-body-* classes */
+  letter-spacing: normal;
   color: #374151;
   max-width: 100%;
 }
@@ -565,6 +580,10 @@ watch(() => [props.source, props.streaming], () => {
 
 .markdown-renderer :deep(p) {
   margin-bottom: 1.25rem;
+}
+
+.markdown-renderer :deep(p:last-child) {
+  margin-bottom: 0;
 }
 
 .markdown-renderer :deep(ul),
