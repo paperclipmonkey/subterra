@@ -46,12 +46,33 @@ const emit = defineEmits(['update:modelValue', 'change'])
     outline: none;
 }
 
-:deep(.milkdown p) {
-    margin: 0 0 8px 0;
+/* Match MarkdownRenderer's text, so writing looks like the published page */
+:deep(.milkdown) {
+    --crepe-font-default: 'Roboto', sans-serif;
+    --crepe-font-title: 'Roboto', sans-serif;
+    letter-spacing: normal;
 }
 
-:deep(.milkdown p:last-child) {
+:deep(.milkdown .ProseMirror) {
+    color: #374151;
+}
+
+:deep(.milkdown .ProseMirror p) {
+    line-height: 1.75;
+    margin: 0 0 1.25rem 0;
+    padding: 0;
+}
+
+:deep(.milkdown .ProseMirror p:last-child) {
     margin-bottom: 0;
+}
+
+/* MarkdownRenderer drops empty paragraphs, so collapse them here too. The one
+   holding the cursor (.crepe-placeholder) stays open to type in, as does the last. */
+:deep(.milkdown .ProseMirror > p:not(.crepe-placeholder, :last-child):has(> br.ProseMirror-trailingBreak:only-child)) {
+    height: 0;
+    margin: 0;
+    overflow: hidden;
 }
 
 :deep(.ProseMirror) {

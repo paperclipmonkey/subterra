@@ -16,7 +16,7 @@
     </v-img>
 
     <div v-if="!hasRealImage && trip.description" class="px-4 pt-4 pb-2 text-body-medium text-grey-darken-1 line-clamp-3">
-      {{ trip.description }}
+      {{ withoutEmptyLines(trip.description) }}
     </div>
 
     <v-divider class="mt-auto" />
@@ -46,6 +46,7 @@
 import { mdiAccountGroup, mdiClockOutline } from '@mdi/js'
 
 import { computed } from 'vue'
+import { withoutEmptyLines } from '@/utilities/markdown'
 
 const props = defineProps({
   trip: { type: Object, required: true },
